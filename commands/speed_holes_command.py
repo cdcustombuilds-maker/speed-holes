@@ -11,6 +11,13 @@ import adsk.fusion
 from lib.fusion_helpers import active_design, show_error
 from lib import tool_preview
 from modifiers.pattern_library import PatternLibraryModifier
+from modifiers.presets import (
+    ALL_INPUT_DEFS,
+    PATTERN_SCOPE_IDS,
+    TOOL_SCOPE_IDS,
+    default_settings as registry_default_settings,
+    preset_for,
+)
 
 
 COMMAND_ID = 'SpeedHoles_HoneycombCommand'
@@ -56,30 +63,10 @@ _SELECTION_INPUT_IDS = (
     'cut_extent_face',
 )
 
-_PATTERN_INPUT_IDS = (
-    'rotation',
-    'radial_inner_radius',
-    'radial_outer_radius',
-    'radial_spoke_count',
-    'gradient_axis',
-    'gradient_reverse',
-    'gradient_layout',
-    'gradient_spacing',
-)
-
-_TOOL_SHAPE_INPUT_IDS = (
-    'cell_size',
-    'web_thickness',
-    'tool_rotation',
-    'hole_diameter',
-    'slot_length',
-    'slot_width',
-    'diamond_width',
-    'diamond_height',
-    'radial_spoke_width',
-    'gradient_min_diameter',
-    'gradient_max_diameter',
-)
+# Which inputs appear on the main form vs inside the focused tool editor is
+# derived from each InputDef's scope in the preset registry.
+_PATTERN_INPUT_IDS = PATTERN_SCOPE_IDS
+_TOOL_SHAPE_INPUT_IDS = TOOL_SCOPE_IDS
 
 
 def _resource_dir(folder='speed_holes'):
@@ -570,68 +557,57 @@ def _validate(inputs):
 
 
 def _settings_from_inputs(inputs):
-    settings = {
-        'modifier_name': _input(inputs, 'modifier').selectedItem.name,
-        'cell_size': _input(inputs, 'cell_size').expression,
-        'web_thickness': _input(inputs, 'web_thickness').expression,
-        'origin_offset_x': _input(inputs, 'origin_offset_x').expression,
-        'origin_offset_y': _input(inputs, 'origin_offset_y').expression,
-        'edge_margin': _input(inputs, 'edge_margin').expression,
-        'internal_borders': bool(_input(inputs, 'internal_borders').value),
-        'internal_border_margin': _input(inputs, 'internal_border_margin').expression,
-        'rotation': _input(inputs, 'rotation').expression,
-        'tool_rotation': _input(inputs, 'tool_rotation').expression,
-        'borderless': not bool(_input(inputs, 'borderless').value),
-        'allow_partial_cuts': bool(_input(inputs, 'allow_partial_cuts').value),
-        'cut_depth': _input(inputs, 'cut_depth').selectedItem.name,
-    }
-    for input_id in (
-        'hole_diameter', 'slot_length', 'slot_width', 'diamond_width',
-        'diamond_height', 'radial_inner_radius', 'radial_outer_radius',
-        'radial_spoke_width', 'gradient_min_diameter', 'gradient_max_diameter',
-    ):
-        settings[input_id] = _input(inputs, input_id).expression
-    settings['radial_spoke_count'] = _input(inputs, 'radial_spoke_count').value
-    settings['fill_small_holes'] = _input(inputs, 'fill_small_holes').value
-    settings['gradient_axis'] = _input(inputs, 'gradient_axis').selectedItem.name
-    settings['gradient_reverse'] = bool(_input(inputs, 'gradient_reverse').value)
-    settings['gradient_layout'] = _input(inputs, 'gradient_layout').selectedItem.name
-    settings['gradient_spacing'] = _input(inputs, 'gradient_spacing').selectedItem.name
+    """Serialize the dialog into the persisted-settings dict.
+
+    Keys and value semantics come from the preset registry; they are the
+    stored-attribute compatibility contract with older saved patterns.
+    """
+    settings = {'modifier_name': _input(inputs, 'modifier').selectedItem.name}
+    for definition in ALL_INPUT_DEFS:
+        if not definition.persist:
+            continue
+        item = _input(inputs, definition.id)
+        if definition.kind == 'value':
+            settings[definition.id] = item.expression
+        elif definition.kind == 'bool':
+            value = bool(item.value)
+            settings[definition.id] = (not value) if definition.invert_persisted else value
+        elif definition.kind == 'int_spinner':
+            settings[definition.id] = item.value
+        elif definition.kind == 'dropdown':
+            settings[definition.id] = item.selectedItem.name
     return settings
 
 
 def _default_settings():
-    return {
-        'modifier_name': _modifier.name,
-        'cell_size': '40 mm',
-        'web_thickness': '6 mm',
-        'origin_offset_x': '0 mm',
-        'origin_offset_y': '0 mm',
-        'edge_margin': '20 mm',
-        'internal_borders': True,
-        'internal_border_margin': '5 mm',
-        'rotation': '0 deg',
-        'tool_rotation': '0 deg',
-        'borderless': False,
-        'allow_partial_cuts': False,
-        'fill_small_holes': 20,
-        'cut_depth': 'Selected wall',
-        'hole_diameter': '20 mm',
-        'slot_length': '30 mm',
-        'slot_width': '10 mm',
-        'diamond_width': '28 mm',
-        'diamond_height': '20 mm',
-        'radial_inner_radius': '25 mm',
-        'radial_outer_radius': '100 mm',
-        'radial_spoke_width': '12 mm',
-        'radial_spoke_count': 12,
-        'gradient_min_diameter': '8 mm',
-        'gradient_max_diameter': '28 mm',
-        'gradient_axis': 'Horizontal',
-        'gradient_reverse': False,
-        'gradient_layout': 'Square grid',
-        'gradient_spacing': 'Fixed centres',
-    }
+    return registry_default_settings()
+
+
+def _apply_settings_to_inputs(inputs, settings):
+    """Restore a persisted-settings dict into the dialog inputs.
+
+    Unknown settings keys are ignored (the loop iterates registry defs), and
+    missing keys fall back to registry defaults, so both older and newer saved
+    patterns restore cleanly.
+    """
+    for definition in ALL_INPUT_DEFS:
+        if not definition.persist:
+            continue
+        item = _input(inputs, definition.id)
+        if not item:
+            continue
+        value = settings.get(definition.id, definition.default)
+        if definition.kind == 'value':
+            item.expression = value
+        elif definition.kind == 'bool':
+            value = bool(value)
+            item.value = (not value) if definition.invert_persisted else value
+        elif definition.kind == 'int_spinner':
+            item.value = int(value)
+        elif definition.kind == 'dropdown':
+            for index in range(item.listItems.count):
+                list_item = item.listItems.item(index)
+                list_item.isSelected = list_item.name == value
 
 
 def _load_settings(custom_feature):
@@ -803,53 +779,16 @@ def _read_native_metadata(entity):
 
 
 def _relevant_modifier_inputs(inputs, name):
-    relevant = {'rotation'}
-    if name not in ('Diamond Mesh', 'Radial Spoke Pattern'):
-        relevant.add('cell_size')
-    if name in (
-        'Honeycomb Hex Pattern',
-        'Rounded Slots',
-        'Staggered Rounded Slots',
-        'Diamond Mesh',
-        'Square Grid',
-        'Triangle Mesh',
-    ):
-        relevant.add('tool_rotation')
-    if name in (
-        'Honeycomb Hex Pattern',
-        'Diamond Mesh',
-        'Square Grid',
-        'Triangle Mesh',
-    ):
-        relevant.add('web_thickness')
-    if name in ('Round Hole Grid', 'Staggered Round Holes'):
-        relevant.add('hole_diameter')
-    if name in ('Rounded Slots', 'Staggered Rounded Slots'):
-        relevant.update(('slot_length', 'slot_width'))
-    if name == 'Diamond Mesh':
-        relevant.update(('diamond_width', 'diamond_height'))
-    if name == 'Radial Spoke Pattern':
-        relevant = {
-            'rotation',
-            'radial_inner_radius',
-            'radial_outer_radius',
-            'radial_spoke_width',
-            'radial_spoke_count',
-        }
-    if name == 'Gradient Hole Pattern':
-        relevant.update((
-            'gradient_min_diameter',
-            'gradient_max_diameter',
-            'gradient_axis',
-            'gradient_reverse',
-            'gradient_layout',
-            'gradient_spacing',
-        ))
-        spacing = _input(inputs, 'gradient_spacing')
-        if spacing and spacing.selectedItem and spacing.selectedItem.name == 'Follow hole size':
-            relevant.add('web_thickness')
-            relevant.discard('cell_size')
-    return relevant
+    def get_value(input_id):
+        item = _input(inputs, input_id)
+        if not item:
+            return None
+        if hasattr(item, 'selectedItem'):
+            selected = item.selectedItem
+            return selected.name if selected else None
+        return getattr(item, 'value', None)
+
+    return preset_for(name).relevant_input_ids(get_value)
 
 
 def _update_tool_input_visibility(inputs, editor_focused=False):
@@ -1055,6 +994,8 @@ def _add_command_inputs(command, settings=None, editing=False):
         'modifier', 'Modifier', adsk.core.DropDownStyles.TextListDropDownStyle
     )
     selected_modifier = (settings or {}).get('modifier_name', _modifier.name)
+    if selected_modifier not in _modifier.names:
+        selected_modifier = _modifier.name
     for modifier_name in _modifier.names:
         modifier_input.listItems.add(
             modifier_name, modifier_name == selected_modifier, ''
@@ -1072,45 +1013,7 @@ def _add_command_inputs(command, settings=None, editing=False):
     selected_tool.isVisible = False
 
     if settings:
-        for input_id in (
-            'cell_size', 'web_thickness', 'edge_margin', 'rotation', 'tool_rotation',
-            'origin_offset_x', 'origin_offset_y', 'internal_border_margin',
-            'hole_diameter', 'slot_length', 'slot_width', 'diamond_width',
-            'diamond_height', 'radial_inner_radius', 'radial_outer_radius',
-            'radial_spoke_width', 'gradient_min_diameter', 'gradient_max_diameter',
-        ):
-            _input(inputs, input_id).expression = settings.get(
-                input_id, _default_settings()[input_id]
-            )
-        _input(inputs, 'borderless').value = not bool(settings['borderless'])
-        _input(inputs, 'internal_borders').value = bool(
-            settings.get('internal_borders', _default_settings()['internal_borders'])
-        )
-        _input(inputs, 'allow_partial_cuts').value = bool(
-            settings.get('allow_partial_cuts', _default_settings()['allow_partial_cuts'])
-        )
-        _input(inputs, 'fill_small_holes').value = int(
-            settings.get('fill_small_holes', _default_settings()['fill_small_holes'])
-        )
-        cut_depth = _input(inputs, 'cut_depth')
-        saved_cut_depth = settings.get('cut_depth', _default_settings()['cut_depth'])
-        for index in range(cut_depth.listItems.count):
-            item = cut_depth.listItems.item(index)
-            item.isSelected = item.name == saved_cut_depth
-        _input(inputs, 'radial_spoke_count').value = int(settings['radial_spoke_count'])
-        axis = _input(inputs, 'gradient_axis')
-        for index in range(axis.listItems.count):
-            item = axis.listItems.item(index)
-            item.isSelected = item.name == settings['gradient_axis']
-        _input(inputs, 'gradient_reverse').value = bool(settings['gradient_reverse'])
-        for input_id, setting_id in (
-            ('gradient_layout', 'gradient_layout'),
-            ('gradient_spacing', 'gradient_spacing'),
-        ):
-            dropdown = _input(inputs, input_id)
-            for index in range(dropdown.listItems.count):
-                item = dropdown.listItems.item(index)
-                item.isSelected = item.name == settings[setting_id]
+        _apply_settings_to_inputs(inputs, settings)
 
     update_button = inputs.addBoolValueInput(
         'update_pattern_preview', '', False, '', False

@@ -5,6 +5,13 @@ import math
 import adsk.core
 import adsk.fusion
 
+from lib.spec_clipping import (  # noqa: F401  (re-exported for existing importers)
+    point_in_bounds,
+    polygon_area,
+    regular_polygon_points,
+    rotated_grid_extents,
+)
+
 
 def model_bounding_box_in_sketch(bounding_box, sketch):
     """Transform all eight model-space box corners and return sketch XY bounds."""
@@ -43,13 +50,6 @@ def inset_bounds(bounds, amount):
     )
 
 
-def point_in_bounds(point, bounds, tolerance=1.0e-7):
-    return (
-        bounds[0] - tolerance <= point[0] <= bounds[2] + tolerance
-        and bounds[1] - tolerance <= point[1] <= bounds[3] + tolerance
-    )
-
-
 def bounds_contains_point(bounds, point, tolerance=1.0e-7):
     return point_in_bounds(point, bounds, tolerance)
 
@@ -61,16 +61,6 @@ def expand_bounds(bounds, amount):
         bounds[2] + amount,
         bounds[3] + amount,
     )
-
-
-def polygon_area(points):
-    if len(points) < 3:
-        return 0.0
-    area = 0.0
-    for index, point in enumerate(points):
-        other = points[(index + 1) % len(points)]
-        area += point[0] * other[1] - other[0] * point[1]
-    return area * 0.5
 
 
 def polygon_bounds(points):
@@ -493,33 +483,3 @@ def point_in_prepared_face_region(point, prepared_region, internal_borders=True)
     return True
 
 
-def regular_polygon_points(cx, cy, radius, sides, start_angle=0.0):
-    return [
-        (
-            cx + radius * math.cos(start_angle + index * 2.0 * math.pi / sides),
-            cy + radius * math.sin(start_angle + index * 2.0 * math.pi / sides),
-        )
-        for index in range(sides)
-    ]
-
-
-def rotated_grid_extents(bounds, angle, cx, cy):
-    """Return axis-aligned extents after rotating a rectangle around its centre."""
-    cos_a = math.cos(angle)
-    sin_a = math.sin(angle)
-    points = []
-    for x, y in (
-        (bounds[0], bounds[1]),
-        (bounds[2], bounds[1]),
-        (bounds[2], bounds[3]),
-        (bounds[0], bounds[3]),
-    ):
-        dx = x - cx
-        dy = y - cy
-        points.append((cx + dx * cos_a - dy * sin_a, cy + dx * sin_a + dy * cos_a))
-    return (
-        min(point[0] for point in points),
-        min(point[1] for point in points),
-        max(point[0] for point in points),
-        max(point[1] for point in points),
-    )

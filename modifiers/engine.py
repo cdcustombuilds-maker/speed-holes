@@ -1,4 +1,9 @@
-"""Honeycomb hexagon sketch and cut generator."""
+"""Shared pattern engine: dialog inputs, region checks, sketching, and cuts.
+
+Preset-specific geometry lives in ``modifiers/presets``; this module owns
+everything that touches the Fusion API on the way from accepted specs to a
+finished sketch + extrude-cut feature.
+"""
 
 import math
 
@@ -7,8 +12,6 @@ import adsk.fusion
 
 from lib.geometry_helpers import (
     face_outline_in_sketch,
-    inset_bounds,
-    model_bounding_boxes_in_sketch,
     offset_polygon_by_area,
     point_in_prepared_face_region,
     point_in_face_region,
@@ -16,14 +19,67 @@ from lib.geometry_helpers import (
     point_in_polygon,
     polygon_area,
     prepare_face_region,
-    regular_polygon_points,
-    rotated_grid_extents,
+)
+from lib.spec_clipping import (
+    clip_polygon_to_bounds,
+    inside_ratio,
+    points_cross_bounds,
 )
 from modifiers.base_modifier import BaseModifier
+from modifiers.presets import SHARED_INPUT_DEFS
 
 
-class HoneycombHexModifier(BaseModifier):
-    name = 'Honeycomb Hex Pattern'
+def create_input_from_def(command_inputs, definition):
+    """Create one Fusion command input from an InputDef."""
+    if definition.kind == 'value':
+        return command_inputs.addValueInput(
+            definition.id,
+            definition.label,
+            definition.unit,
+            adsk.core.ValueInput.createByString(definition.default),
+        )
+    if definition.kind == 'bool':
+        value = bool(definition.default)
+        if definition.invert_persisted:
+            value = not value
+        return command_inputs.addBoolValueInput(definition.id, definition.label, True, '', value)
+    if definition.kind == 'int_spinner':
+        return command_inputs.addIntegerSpinnerCommandInput(
+            definition.id,
+            definition.label,
+            definition.min_value,
+            definition.max_value,
+            definition.step,
+            int(definition.default),
+        )
+    if definition.kind == 'dropdown':
+        dropdown = command_inputs.addDropDownCommandInput(
+            definition.id, definition.label, adsk.core.DropDownStyles.TextListDropDownStyle
+        )
+        for option in definition.options:
+            dropdown.listItems.add(option, option == definition.default, '')
+        return dropdown
+    raise ValueError('Unknown input kind {!r}.'.format(definition.kind))
+
+
+def read_input_from_def(command_inputs, definition):
+    """Read one InputDef's current value in persisted/param semantics."""
+    item = command_inputs.itemById(definition.id)
+    if definition.kind == 'value':
+        return item.value
+    if definition.kind == 'bool':
+        value = bool(item.value)
+        return (not value) if definition.invert_persisted else value
+    if definition.kind == 'int_spinner':
+        return item.value
+    if definition.kind == 'dropdown':
+        selected = item.selectedItem
+        return selected.name if selected else definition.default
+    raise ValueError('Unknown input kind {!r}.'.format(definition.kind))
+
+
+class PatternEngineModifier(BaseModifier):
+    name = 'Pattern Engine'
     warning_holes = 500
     maximum_holes = 1500
     preview_hole_limit = 500
@@ -47,91 +103,14 @@ class HoneycombHexModifier(BaseModifier):
         alignment.addSelectionFilter('LinearEdges')
         alignment.setSelectionLimits(0, 1)
 
-        command_inputs.addValueInput(
-            'origin_offset_x',
-            'Origin X offset',
-            'mm',
-            adsk.core.ValueInput.createByString('0 mm'),
-        )
-        command_inputs.addValueInput(
-            'origin_offset_y',
-            'Origin Y offset',
-            'mm',
-            adsk.core.ValueInput.createByString('0 mm'),
-        )
-        command_inputs.addValueInput(
-            'rotation',
-            'Pattern angle',
-            'deg',
-            adsk.core.ValueInput.createByString('0 deg'),
-        )
-        command_inputs.addValueInput(
-            'cell_size', 'Cell size', 'mm', adsk.core.ValueInput.createByString('40 mm')
-        )
-        command_inputs.addValueInput(
-            'web_thickness',
-            'Web thickness',
-            'mm',
-            adsk.core.ValueInput.createByString('6 mm'),
-        )
-        command_inputs.addBoolValueInput(
-            'borderless', 'External border', True, '', True
-        )
-        command_inputs.addValueInput(
-            'edge_margin',
-            'External border margin',
-            'mm',
-            adsk.core.ValueInput.createByString('20 mm'),
-        )
-        command_inputs.addBoolValueInput(
-            'internal_borders', 'Internal borders', True, '', True
-        )
-        command_inputs.addValueInput(
-            'internal_border_margin',
-            'Internal border margin',
-            'mm',
-            adsk.core.ValueInput.createByString('5 mm'),
-        )
-        command_inputs.addBoolValueInput(
-            'allow_partial_cuts', 'Allow partial cuts', True, '', False
-        )
-        command_inputs.addIntegerSpinnerCommandInput(
-            'fill_small_holes', 'Fill small holes below (%)', 0, 100, 1, 20
-        )
-        command_inputs.addValueInput(
-            'tool_rotation',
-            'Tool rotation',
-            'deg',
-            adsk.core.ValueInput.createByString('0 deg'),
-        )
-        cut_depth = command_inputs.addDropDownCommandInput(
-            'cut_depth', 'Cut depth', adsk.core.DropDownStyles.TextListDropDownStyle
-        )
-        cut_depth.listItems.add('Selected wall', True, '')
-        cut_depth.listItems.add('To selected face', False, '')
-        cut_depth.listItems.add('Through All', False, '')
+        for definition in SHARED_INPUT_DEFS:
+            create_input_from_def(command_inputs, definition)
+
         command_inputs.addBoolValueInput(
             'preview', 'Auto pattern preview', True, '', False
         )
 
-    def read_inputs(self, command_inputs):
-        return {
-            'cell_size': command_inputs.itemById('cell_size').value,
-            'web_thickness': command_inputs.itemById('web_thickness').value,
-            'origin_offset_x': command_inputs.itemById('origin_offset_x').value,
-            'origin_offset_y': command_inputs.itemById('origin_offset_y').value,
-            'edge_margin': command_inputs.itemById('edge_margin').value,
-            'internal_borders': command_inputs.itemById('internal_borders').value,
-            'internal_border_margin': command_inputs.itemById('internal_border_margin').value,
-            'rotation': command_inputs.itemById('rotation').value,
-            'tool_rotation': command_inputs.itemById('tool_rotation').value,
-            'borderless': not command_inputs.itemById('borderless').value,
-            'allow_partial_cuts': command_inputs.itemById('allow_partial_cuts').value,
-            'fill_small_holes': command_inputs.itemById('fill_small_holes').value,
-            'cut_depth': command_inputs.itemById('cut_depth').selectedItem.name,
-        }
-
-    def validate(self, context, params):
+    def validate_shared(self, context, params, allow_web_ge_cell=False):
         cell = params['cell_size']
         web = params['web_thickness']
         margin = params['edge_margin']
@@ -139,11 +118,7 @@ class HoneycombHexModifier(BaseModifier):
             raise ValueError('Cell size must be greater than zero.')
         if web <= 0:
             raise ValueError('Web thickness must be greater than zero.')
-        adaptive_gradient = (
-            params.get('modifier_name') == 'Gradient Hole Pattern'
-            and params.get('gradient_spacing') == 'Follow hole size'
-        )
-        if web >= cell and not adaptive_gradient:
+        if web >= cell and not allow_web_ge_cell:
             raise ValueError('Web thickness must be smaller than cell size.')
         if not params['borderless'] and margin < 0:
             raise ValueError('External border margin cannot be negative.')
@@ -176,68 +151,6 @@ class HoneycombHexModifier(BaseModifier):
             origin_x + params.get('origin_offset_x', 0.0),
             origin_y + params.get('origin_offset_y', 0.0),
         )
-
-    @staticmethod
-    def _points_cross_bounds(points, bounds):
-        return (
-            max(point[0] for point in points) >= bounds[0]
-            and min(point[0] for point in points) <= bounds[2]
-            and max(point[1] for point in points) >= bounds[1]
-            and min(point[1] for point in points) <= bounds[3]
-        )
-
-    @staticmethod
-    def _inside_ratio(points, bounds):
-        if not points:
-            return 0.0
-        inside = sum(1 for point in points if point_in_bounds(point, bounds))
-        return inside / len(points)
-
-    @staticmethod
-    def _clip_polygon_to_bounds(points, bounds):
-        def clip_edge(vertices, inside, intersect):
-            if not vertices:
-                return []
-            clipped = []
-            previous = vertices[-1]
-            previous_inside = inside(previous)
-            for current in vertices:
-                current_inside = inside(current)
-                if current_inside:
-                    if not previous_inside:
-                        clipped.append(intersect(previous, current))
-                    clipped.append(current)
-                elif previous_inside:
-                    clipped.append(intersect(previous, current))
-                previous = current
-                previous_inside = current_inside
-            return clipped
-
-        def vertical(x_value):
-            def intersect(start, end):
-                dx = end[0] - start[0]
-                if abs(dx) <= 1.0e-9:
-                    return (x_value, start[1])
-                ratio = (x_value - start[0]) / dx
-                return (x_value, start[1] + ratio * (end[1] - start[1]))
-            return intersect
-
-        def horizontal(y_value):
-            def intersect(start, end):
-                dy = end[1] - start[1]
-                if abs(dy) <= 1.0e-9:
-                    return (start[0], y_value)
-                ratio = (y_value - start[1]) / dy
-                return (start[0] + ratio * (end[0] - start[0]), y_value)
-            return intersect
-
-        min_x, min_y, max_x, max_y = bounds
-        clipped = list(points)
-        clipped = clip_edge(clipped, lambda point: point[0] >= min_x, vertical(min_x))
-        clipped = clip_edge(clipped, lambda point: point[0] <= max_x, vertical(max_x))
-        clipped = clip_edge(clipped, lambda point: point[1] >= min_y, horizontal(min_y))
-        clipped = clip_edge(clipped, lambda point: point[1] <= max_y, horizontal(max_y))
-        return clipped
 
     @staticmethod
     def _internal_margin(params):
@@ -289,7 +202,14 @@ class HoneycombHexModifier(BaseModifier):
         )
         return inside / len(points)
 
-    def _accepted_opening(self, points, bounds, working_bounds, params, region=None):
+    def _accepted_spec(self, spec, points, bounds, working, params, region=None,
+                       keep_full_partial=False):
+        """Accept, reject, or clip one candidate opening.
+
+        ``keep_full_partial`` keeps the whole opening (instead of a clipped
+        sample polygon) when it partially crosses a fallback rectangular
+        region — the honeycomb preset's historical behaviour.
+        """
         margin = 0.0 if params['borderless'] else params['edge_margin']
         if region and not params['borderless']:
             complete = all(
@@ -298,134 +218,36 @@ class HoneycombHexModifier(BaseModifier):
             )
         else:
             complete = all(point_in_bounds(point, bounds) for point in points)
-        crosses_working = self._points_cross_bounds(points, working_bounds)
+        crosses_working = points_cross_bounds(points, working)
         if complete:
             if params['borderless'] and not crosses_working:
                 return None
-            return points
+            return spec
         if not params.get('allow_partial_cuts'):
             return None
-        if not self._points_cross_bounds(points, bounds) or not crosses_working:
+        if not points_cross_bounds(points, bounds) or not crosses_working:
             return None
         minimum_ratio = params.get('fill_small_holes', 0) / 100.0
         ratio = (
             self._inside_region_ratio(points, region, margin, params)
             if region and not params['borderless']
-            else self._inside_ratio(points, bounds)
+            else inside_ratio(points, bounds)
         )
         if region and not params['borderless'] and not region.get('fallback'):
-            return points if ratio > 0 else None
+            return spec if ratio > 0 else None
         if ratio < minimum_ratio:
             return None
         if region and not params['borderless']:
-            return points
-        clipped = self._clip_polygon_to_bounds(points, bounds)
-        return clipped if len(clipped) >= 3 else None
-
-    def _layout(
-        self,
-        context,
-        params,
-        sketch,
-        stop_after=None,
-        face_region=None,
-        prepared_region=None,
-    ):
-        face_region = face_region or face_outline_in_sketch(context['face'], sketch)
-        if face_region.get('fallback'):
-            context['app'].log(
-                'Speed Holes used rectangular face bounds because the selected face outline could not be sampled.'
-            )
-        if params['borderless']:
-            working_bounds = model_bounding_boxes_in_sketch(
-                [body.boundingBox for body in context.get('target_bodies', [context['body']])],
-                sketch,
-            )
-            # Permit complete openings to cross the face boundary, but never create
-            # sketch geometry more than one cell beyond the selected bodies' union.
-            cell = params['cell_size']
-            bounds = (
-                working_bounds[0] - cell,
-                working_bounds[1] - cell,
-                working_bounds[2] + cell,
-                working_bounds[3] + cell,
-            )
-        else:
-            working_bounds = face_region['bounds']
-            bounds = inset_bounds(face_region['bounds'], params['edge_margin'])
-        if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
-            raise ValueError('The external border margin leaves no area for holes.')
-
-        if not params['borderless'] and prepared_region is None:
-            prepared_region = self._prepare_pattern_region(
-                face_region,
-                params,
-                params['edge_margin'],
-            )
-        region_for_checks = prepared_region or face_region
-
-        cell = params['cell_size']
-        web = params['web_thickness']
-        radius = (cell - web) / math.sqrt(3.0)
-        if radius <= 0:
-            raise ValueError('The web thickness leaves no opening.')
-
-        center_x = (working_bounds[0] + working_bounds[2]) * 0.5
-        center_y = (working_bounds[1] + working_bounds[3]) * 0.5
-
-        origin_entity = context.get('origin_entity')
-        if origin_entity:
-            origin_model = self._entity_point(origin_entity)
-            origin_sketch = sketch.modelToSketchSpace(origin_model)
-            origin_x, origin_y = origin_sketch.x, origin_sketch.y
-        else:
-            origin_x, origin_y = center_x, center_y
-        origin_x, origin_y = self._apply_origin_offset(origin_x, origin_y, params)
-        context['pattern_origin_point'] = (origin_x, origin_y)
-
-        angle = params['rotation']
-        alignment_edge = context.get('alignment_edge')
-        if alignment_edge:
-            start = sketch.modelToSketchSpace(alignment_edge.startVertex.geometry)
-            end = sketch.modelToSketchSpace(alignment_edge.endVertex.geometry)
-            dx = end.x - start.x
-            dy = end.y - start.y
-            if math.hypot(dx, dy) <= 1.0e-7:
-                raise ValueError('The alignment edge is perpendicular to the selected face.')
-            angle += math.atan2(dy, dx)
-
-        grid_bounds = rotated_grid_extents(bounds, -angle, origin_x, origin_y)
-        row_pitch = math.sqrt(3.0) * 0.5 * cell
-
-        holes = []
-        cos_a = math.cos(angle)
-        sin_a = math.sin(angle)
-        min_row = int(math.floor((grid_bounds[1] - origin_y) / row_pitch)) - 1
-        max_row = int(math.ceil((grid_bounds[3] - origin_y) / row_pitch)) + 1
-        min_col = int(math.floor((grid_bounds[0] - origin_x) / cell)) - 2
-        max_col = int(math.ceil((grid_bounds[2] - origin_x) / cell)) + 2
-
-        for row in range(min_row, max_row + 1):
-            local_y = origin_y + row * row_pitch
-            row_offset = 0.5 * cell if row % 2 else 0.0
-            for column in range(min_col, max_col + 1):
-                local_x = origin_x + column * cell + row_offset
-                dx = local_x - origin_x
-                dy = local_y - origin_y
-                rx = origin_x + dx * cos_a - dy * sin_a
-                ry = origin_y + dx * sin_a + dy * cos_a
-                tool_angle = angle + params.get('tool_rotation', 0.0)
-                vertices = regular_polygon_points(
-                    rx, ry, radius, 6, tool_angle + math.pi / 6.0
-                )
-                accepted = self._accepted_opening(
-                    vertices, bounds, working_bounds, params, region_for_checks
-                )
-                if accepted:
-                    holes.append(accepted)
-                    if stop_after is not None and len(holes) > stop_after:
-                        return holes
-        return holes
+            if keep_full_partial:
+                return spec
+            clipped = self._partial_points_in_region(points, region, margin, params)
+            if len(clipped) < 3:
+                return None
+            return {'type': 'polygon', 'points': clipped}
+        clipped = clip_polygon_to_bounds(points, bounds)
+        if len(clipped) < 3:
+            return None
+        return {'type': 'polygon', 'points': clipped}
 
     @staticmethod
     def _entity_point(entity):
@@ -439,30 +261,6 @@ class HoneycombHexModifier(BaseModifier):
         if construction_point:
             return construction_point.geometry
         raise ValueError('The selected pattern origin is not a supported point.')
-
-    def estimate_hole_count(self, context, params):
-        # A temporary, uncommitted sketch gives the same face coordinate system as
-        # generation. Deleting it leaves no timeline object behind.
-        sketch = context['root_component'].sketches.addWithoutEdges(context['face'])
-        try:
-            face_region = face_outline_in_sketch(context['face'], sketch)
-            prepared_region = self._prepare_pattern_region(
-                face_region,
-                params,
-                params['edge_margin'],
-            )
-            return len(
-                self._layout(
-                    context,
-                    params,
-                    sketch,
-                    self.maximum_holes,
-                    face_region,
-                    prepared_region,
-                )
-            )
-        finally:
-            sketch.deleteMe()
 
     @staticmethod
     def _profile_center(profile):
@@ -823,80 +621,3 @@ class HoneycombHexModifier(BaseModifier):
         if params.get('cut_depth') == 'To selected face':
             return self._add_to_face_cut(extrudes, profiles, context, participants)
         return self._add_selected_wall_cut(extrudes, profiles, context, participants)
-
-    def generate(self, context, params):
-        component = context['root_component']
-        # addWithoutEdges is important: the normal add method projects the face
-        # boundary, which would otherwise become an unintended cut profile.
-        sketch = component.sketches.addWithoutEdges(context['face'])
-        sketch.name = 'Speed Holes - Honeycomb Sketch'
-        try:
-            face_region = face_outline_in_sketch(context['face'], sketch)
-            prepared_region = self._prepare_pattern_region(
-                face_region,
-                params,
-                params['edge_margin'],
-            )
-            holes = self._layout(
-                context,
-                params,
-                sketch,
-                self.maximum_holes,
-                face_region,
-                prepared_region,
-            )
-            if not holes:
-                raise ValueError(
-                    'No honeycomb openings reach the selected face area. Reduce the '
-                    'cell size or external border margin, or choose a nearer pattern origin.'
-                )
-            if len(holes) > self.maximum_holes:
-                raise ValueError('The pattern exceeds the {} hole limit.'.format(self.maximum_holes))
-
-            lines = sketch.sketchCurves.sketchLines
-            sketch.isComputeDeferred = True
-            try:
-                for vertices in holes:
-                    for index, start in enumerate(vertices):
-                        end = vertices[(index + 1) % len(vertices)]
-                        lines.addByTwoPoints(
-                            adsk.core.Point3D.create(start[0], start[1], 0),
-                            adsk.core.Point3D.create(end[0], end[1], 0),
-                        )
-                boundary_region = self._add_partial_boundary(
-                    sketch,
-                    context,
-                    params,
-                    face_region,
-                )
-                self._draw_origin_marker(
-                    sketch,
-                    context.get('pattern_origin_point'),
-                    max(params['cell_size'] * 0.9, 1.0),
-                )
-            finally:
-                sketch.isComputeDeferred = False
-
-            if sketch.profiles.count == 0:
-                raise RuntimeError('Fusion did not detect any closed hexagon profiles.')
-            profiles = self._cut_profiles(
-                sketch,
-                context,
-                params,
-                holes,
-                boundary_region,
-                face_region,
-                prepared_region,
-            )
-            if profiles.count == 0:
-                raise RuntimeError('Fusion did not detect any closed hexagon profiles inside the selected face area.')
-
-            feature = self._add_cut_feature(component, profiles, context, params)
-            if not feature:
-                raise RuntimeError('Fusion could not create the cut.')
-            feature.name = 'Speed Holes - Honeycomb Cut'
-            return {'sketch': sketch, 'feature': feature, 'hole_count': len(holes)}
-        except Exception:
-            if sketch and sketch.isValid:
-                sketch.deleteMe()
-            raise
