@@ -1,0 +1,89 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: transparent; font-family: Arial, sans-serif; }
+    button { font-family: inherit; }
+    #tool {
+      width: 100%; height: 176px; padding: 0; overflow: hidden; cursor: pointer;
+      color: #f2f3f5; background: #262a30; border: 1px solid #555d68;
+      border-radius: 8px; position: relative;
+    }
+    #tool:hover, .thumb:hover {
+      border-color: #eb7e23; box-shadow: inset 0 0 0 1px #eb7e23;
+    }
+    .thumb.active {
+      border-color: #f2a33a; box-shadow: inset 0 0 0 2px #f2a33a;
+    }
+    img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .label {
+      position: absolute; left: 7px; right: 7px; bottom: 7px; padding: 4px 6px;
+      background: rgba(20,23,27,.82); border-radius: 4px; font-size: 12px;
+      line-height: 1.15; text-align: left;
+    }
+    .hint { float: right; color: #f09a50; }
+    #gallery {
+      display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding-right: 4px;
+      max-height: 420px; overflow-y: auto;
+    }
+    .thumb {
+      height: 76px; padding: 0; border-radius: 6px; border: 1px solid #555d68;
+      color: #f2f3f5; background: #262a30; overflow: hidden; cursor: pointer;
+      position: relative;
+    }
+    .thumb span {
+      position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 2px 4px;
+      border-radius: 3px; background: rgba(20,23,27,.82); font-size: 10px;
+      line-height: 1.05; text-align: left;
+    }
+    .thumb.active span {
+      background: rgba(235,126,35,.92); color: #17191d; font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <button id="tool" title="Click to edit the cutting tool">
+    <img id="image" alt="Cutting tool preview">
+    <div class="label"><span id="name">Cutting Tool</span><span class="hint">Click to edit</span></div>
+  </button>
+  <div id="gallery"></div>
+  <script>
+    const send = (action, data) => window.adsk.fusionSendData(action, JSON.stringify(data || {}));
+    let selectedName = '';
+    document.getElementById('tool').addEventListener('click', () => send('openToolEditor'));
+    const shortName = (name) => name.replace(' Pattern', '').replace(' Holes', '').replace(' Grid', '');
+    const renderGallery = (items) => {
+      const gallery = document.getElementById('gallery');
+      gallery.innerHTML = '';
+      items.forEach((item) => {
+        const button = document.createElement('button');
+        button.className = `thumb${item.name === selectedName ? ' active' : ''}`;
+        button.title = item.name;
+        button.innerHTML = `<img alt=""><span></span>`;
+        button.querySelector('img').src = item.image;
+        button.querySelector('img').alt = item.name;
+        button.querySelector('span').textContent = shortName(item.name);
+        button.addEventListener('click', () => send('selectModifier', { name: item.name }));
+        gallery.appendChild(button);
+      });
+    };
+    window.fusionJavaScriptHandler = {
+      handle: function(action, data) {
+        if (action === 'updateTool') {
+          const value = JSON.parse(data);
+          selectedName = value.name;
+          document.getElementById('image').src = value.image;
+          document.getElementById('name').textContent = value.name;
+          document.getElementById('tool').style.display = value.mode === 'editor' ? 'none' : 'block';
+          document.getElementById('gallery').style.display = value.mode === 'editor' ? 'grid' : 'none';
+          renderGallery(value.thumbnails || []);
+        }
+        return 'OK';
+      }
+    };
+    window.addEventListener('load', () => send('ready'));
+  </script>
+</body>
+</html>

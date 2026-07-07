@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: transparent; font-family: Arial, sans-serif; }
+    #selected {
+      width: 100%; height: 104px; overflow: hidden; position: relative;
+      color: #f2f3f5; background: #20242a; border: 1px solid #f2a33a;
+      border-radius: 8px;
+    }
+    img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .label {
+      position: absolute; left: 7px; right: 7px; bottom: 7px; padding: 4px 6px;
+      background: rgba(20,23,27,.86); border-radius: 4px; font-size: 12px;
+      line-height: 1.15; text-align: left;
+    }
+    .hint { float: right; color: #f2a33a; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="selected">
+    <img id="image" alt="Selected cutting tool">
+    <div class="label"><span id="name">Cutting Tool</span><span class="hint">Selected</span></div>
+  </div>
+  <script>
+    window.fusionJavaScriptHandler = {
+      handle: function(action, data) {
+        if (action === 'updateTool') {
+          const value = JSON.parse(data);
+          document.getElementById('image').src = value.image;
+          document.getElementById('name').textContent = value.name;
+        }
+        return 'OK';
+      }
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Speed Holes",
+  "description": {
+    "": "Create editable parametric-style honeycomb cut patterns in solid bodies."
+  },
+  "version": "2.0.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "iconFilename": "ScriptIcon.svg"
+}
