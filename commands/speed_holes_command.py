@@ -10,6 +10,7 @@ import adsk.fusion
 
 from lib.fusion_helpers import active_design, show_error
 from lib import tool_preview
+from lib import user_settings
 from modifiers.pattern_library import PatternLibraryModifier
 from modifiers.presets import (
     ALL_INPUT_DEFS,
@@ -22,9 +23,8 @@ from modifiers.presets import (
 
 COMMAND_ID = 'SpeedHoles_HoneycombCommand'
 EDIT_COMMAND_ID = 'SpeedHoles_EditHoneycombCommand'
-CUSTOM_FEATURE_ID = 'SpeedHoles.HoneycombFeature'
 COMMAND_NAME = 'Speed Holes'
-COMMAND_DESCRIPTION = 'Create a honeycomb cut pattern on a planar body face.'
+COMMAND_DESCRIPTION = 'Create perforation and mesh cut patterns on a planar body face.'
 WORKSPACE_ID = 'FusionSolidEnvironment'
 PANEL_ID = 'SolidScriptsAddinsPanel'
 ATTRIBUTE_GROUP = 'SpeedHoles'
@@ -33,7 +33,6 @@ ATTRIBUTE_NAME = 'feature_data'
 _persistent_handlers = []
 _command_handlers = []
 _modifier = PatternLibraryModifier()
-_custom_feature_definition = None
 _active_edit_feature = None
 _preview_result_valid = False
 _pattern_preview_requested = False
@@ -610,26 +609,14 @@ def _apply_settings_to_inputs(inputs, settings):
                 list_item.isSelected = list_item.name == value
 
 
-def _load_settings(custom_feature):
-    values = custom_feature.customNamedValues
-    if values.isExistingValue('settings'):
-        try:
-            loaded = json.loads(values.value('settings'))
-            defaults = _default_settings()
-            defaults.update(loaded)
-            return defaults
-        except Exception:
-            adsk.core.Application.get().log(
-                'Speed Holes could not read saved settings; using defaults.'
-            )
-    return _default_settings()
-
-
-def _save_settings(custom_feature, inputs):
-    custom_feature.customNamedValues.addOrSetValue(
-        'settings', json.dumps(_settings_from_inputs(inputs), separators=(',', ':'))
-    )
-    custom_feature.customNamedValues.addOrSetValue('format_version', '2')
+def _last_used_settings():
+    """Last-used settings merged over registry defaults, for new patterns."""
+    saved = user_settings.load_last_settings()
+    if not saved:
+        return None
+    defaults = _default_settings()
+    defaults.update(saved)
+    return defaults
 
 
 def _entity_token(entity):
@@ -1047,101 +1034,10 @@ def _add_command_inputs(command, settings=None, editing=False):
     return inputs
 
 
-def _dependency_entities(custom_feature):
-    entities = {}
-    # Body and face are intentionally derived from the grouped sketch. Making a
-    # custom feature depend on the same body/face its child cut modifies creates
-    # a circular dependency and Fusion rejects CustomFeatures.add with
-    # "make params invalid".
-    for child in custom_feature.features:
-        sketch = adsk.fusion.Sketch.cast(child)
-        if sketch:
-            face = adsk.fusion.BRepFace.cast(sketch.referencePlane)
-            if face:
-                entities['face'] = face
-                entities['body'] = face.body
-                break
-    for dependency_id in ('pattern_origin', 'alignment_edge', 'cut_extent_face'):
-        dependency = custom_feature.dependencies.itemById(dependency_id)
-        if dependency and dependency.entity:
-            entities[dependency_id] = dependency.entity
-    return entities
-
-
-def _add_dependencies(target, context):
-    dependencies = (
-        ('pattern_origin', context.get('origin_entity')),
-        ('alignment_edge', context.get('alignment_edge')),
-        ('cut_extent_face', context.get('cut_extent_face')),
-    )
-    existing_dependencies = adsk.fusion.CustomFeatureDependencies.cast(target)
-    for dependency_id, entity in dependencies:
-        if not entity:
-            continue
-        if existing_dependencies:
-            succeeded = bool(target.add(dependency_id, entity))
-        else:
-            succeeded = target.addDependency(dependency_id, entity)
-        if not succeeded:
-            raise RuntimeError(
-                'Fusion could not save the {} feature dependency.'.format(dependency_id)
-            )
-
-
-def _add_custom_parameters(feature_input, inputs):
-    definitions = (
-        ('cell_size', 'Cell Size', 'mm'),
-        ('web_thickness', 'Web Thickness', 'mm'),
-        ('origin_offset_x', 'Origin X Offset', 'mm'),
-        ('origin_offset_y', 'Origin Y Offset', 'mm'),
-        ('edge_margin', 'External Border Margin', 'mm'),
-        ('internal_border_margin', 'Internal Border Margin', 'mm'),
-        ('rotation', 'Pattern Angle', 'deg'),
-        ('tool_rotation', 'Tool Rotation', 'deg'),
-    )
-    for parameter_id, label, units in definitions:
-        value = adsk.core.ValueInput.createByString(_input(inputs, parameter_id).expression)
-        if not feature_input.addCustomParameter(
-            parameter_id, label, value, units, False
-        ):
-            raise RuntimeError(
-                'Fusion could not create the {} custom parameter.'.format(label)
-            )
-
-
-def _update_custom_parameters(custom_feature, inputs):
-    for parameter_id in (
-        'cell_size',
-        'web_thickness',
-        'origin_offset_x',
-        'origin_offset_y',
-        'edge_margin',
-        'internal_border_margin',
-        'rotation',
-        'tool_rotation',
-    ):
-        parameter = custom_feature.parameters.itemById(parameter_id)
-        if parameter:
-            parameter.expression = _input(inputs, parameter_id).expression
-
-
-def _prepare_custom_feature_input(context, inputs):
-    if not _custom_feature_definition:
-        raise RuntimeError('The Speed Holes custom-feature definition is unavailable.')
-    custom_features = context['root_component'].features.customFeatures
-    feature_input = custom_features.createInput(_custom_feature_definition)
-    if not feature_input:
-        raise RuntimeError('Fusion could not create the Speed Holes feature input.')
-    _add_custom_parameters(feature_input, inputs)
-    # Capture optional point/edge references before the cut can alter topology.
-    _add_dependencies(feature_input, context)
-    return custom_features, feature_input
-
-
-def _generate_custom_feature(context, params, inputs):
-    # Fusion 360's preview CustomFeature API currently rejects this feature with
-    # "make params invalid" on commit. Use a native timeline group plus persistent
-    # attributes instead; the dedicated Edit Speed Holes command rebuilds it.
+def _generate_pattern_feature(context, params, inputs):
+    # Fusion 360's preview CustomFeature API rejects this pattern with "make
+    # params invalid" on commit. Speed Holes therefore uses a native timeline
+    # group plus persistent attributes; Edit Speed Holes rebuilds it.
     result = _modifier.generate(context, params)
     return _finalize_native_feature(context, inputs, result)
 
@@ -1168,15 +1064,9 @@ def _confirm_pattern_size(context, count):
 def _find_feature_to_edit():
     app = adsk.core.Application.get()
     design = active_design()
-    feature = adsk.fusion.CustomFeature.cast(app.activeEditObject)
-    if feature and feature.definition and feature.definition.id == CUSTOM_FEATURE_ID:
-        return feature
     selections = app.userInterface.activeSelections
     for index in range(selections.count):
         entity = selections.item(index).entity
-        feature = adsk.fusion.CustomFeature.cast(entity)
-        if feature and feature.definition and feature.definition.id == CUSTOM_FEATURE_ID:
-            return feature
         native = _native_target(entity, design)
         if native:
             return native
@@ -1202,16 +1092,12 @@ def _find_feature_to_edit():
 
 
 def _edit_target_settings(target):
-    if isinstance(target, dict):
-        defaults = _default_settings()
-        defaults.update(target['metadata'].get('settings', {}))
-        return defaults
-    return _load_settings(target)
+    defaults = _default_settings()
+    defaults.update(target['metadata'].get('settings', {}))
+    return defaults
 
 
 def _edit_target_entities(target):
-    if not isinstance(target, dict):
-        return _dependency_entities(target)
     design = active_design()
     sketch = target['sketch']
     face = adsk.fusion.BRepFace.cast(sketch.referencePlane)
@@ -1259,7 +1145,7 @@ class CommandCreatedHandler(adsk.core.CommandCreatedEventHandler):
                 command.cancelButtonText = 'Close'
                 return
             command.isRepeatable = True
-            _add_command_inputs(command)
+            _add_command_inputs(command, _last_used_settings())
             _attach_command_handlers(command, editing=False)
         except Exception:
             show_error('Could not create the Speed Holes command.', traceback.format_exc())
@@ -1443,7 +1329,7 @@ class PreviewHandler(adsk.core.CommandEventHandler):
                 )
                 args.isValidResult = False
                 return
-            _generate_custom_feature(context, staged_params, command.commandInputs)
+            _generate_pattern_feature(context, staged_params, command.commandInputs)
             _update_origin_graphics(command.commandInputs)
             if include_partial_boundaries:
                 # The preview contains the complete custom feature, so Fusion can keep it
@@ -1484,7 +1370,8 @@ class ExecuteHandler(adsk.core.CommandEventHandler):
                 args.executeFailedMessage = 'Speed Holes was cancelled.'
                 _set_preview_status(command.commandInputs, 'Final cut cancelled.')
                 return
-            result = _generate_custom_feature(context, params, command.commandInputs)
+            result = _generate_pattern_feature(context, params, command.commandInputs)
+            user_settings.save_last_settings(_settings_from_inputs(command.commandInputs))
             context['app'].log(
                 'Speed Holes created {} {} openings.'.format(
                     result['hole_count'], params['modifier_name']
@@ -1516,43 +1403,20 @@ class EditExecuteHandler(adsk.core.CommandEventHandler):
                 _set_preview_status(command.commandInputs, 'Rebuild cancelled.')
                 return
 
-            if isinstance(edit_target, dict):
-                sketch = edit_target['sketch']
-                feature = edit_target['feature']
-                if not sketch.isValid or not feature.isValid:
-                    raise RuntimeError('The original Speed Holes geometry is no longer valid.')
-                group = edit_target.get('group')
-                if group and group.isValid and not group.deleteMe(False):
-                    raise RuntimeError('Fusion could not open the Speed Holes timeline group.')
-                face_signature = _face_plane_signature(context['face'])
-                feature.timelineObject.rollTo(False)
-                if not feature.deleteMe() or not sketch.deleteMe():
-                    raise RuntimeError('Fusion could not remove the previous pattern geometry.')
-                _refresh_context_face(context, face_signature)
-                result = _modifier.generate(context, params)
-                _finalize_native_feature(context, command.commandInputs, result)
-            else:
-                custom_feature = edit_target
-                if not custom_feature.isValid:
-                    raise RuntimeError('The Speed Holes custom feature is no longer valid.')
-                old_features = list(custom_feature.features)
-                if not custom_feature.setStartAndEndFeatures(None, None):
-                    raise RuntimeError('Fusion could not unpack the Speed Holes feature for editing.')
-                custom_feature.timelineObject.rollTo(True)
-                for child in reversed(old_features):
-                    if child and child.isValid and not child.deleteMe():
-                        raise RuntimeError('Fusion could not remove the previous pattern geometry.')
-                dependencies = custom_feature.dependencies
-                dependencies.deleteAll()
-                _add_dependencies(dependencies, context)
-                result = _modifier.generate(context, params)
-                if not custom_feature.setStartAndEndFeatures(
-                    result['sketch'], result['feature']
-                ):
-                    raise RuntimeError('Fusion could not regroup the edited Speed Holes feature.')
-                _save_settings(custom_feature, command.commandInputs)
-                _update_custom_parameters(custom_feature, command.commandInputs)
-                custom_feature.name = 'Speed Holes - Honeycomb'
+            sketch = edit_target['sketch']
+            feature = edit_target['feature']
+            if not sketch.isValid or not feature.isValid:
+                raise RuntimeError('The original Speed Holes geometry is no longer valid.')
+            group = edit_target.get('group')
+            if group and group.isValid and not group.deleteMe(False):
+                raise RuntimeError('Fusion could not open the Speed Holes timeline group.')
+            face_signature = _face_plane_signature(context['face'])
+            feature.timelineObject.rollTo(False)
+            if not feature.deleteMe() or not sketch.deleteMe():
+                raise RuntimeError('Fusion could not remove the previous pattern geometry.')
+            _refresh_context_face(context, face_signature)
+            result = _modifier.generate(context, params)
+            _finalize_native_feature(context, command.commandInputs, result)
             _set_preview_status(command.commandInputs, 'Final cut rebuilt.')
         except Exception as error:
             args.executeFailed = True
@@ -1606,7 +1470,6 @@ def _attach_command_handlers(command, editing):
 
 
 def start():
-    global _custom_feature_definition
     app = adsk.core.Application.get()
     ui = app.userInterface
     command_definitions = ui.commandDefinitions
@@ -1651,7 +1514,7 @@ def start():
 
 
 def stop():
-    global _custom_feature_definition, _active_edit_feature
+    global _active_edit_feature
     ui = adsk.core.Application.get().userInterface
     workspace = ui.workspaces.itemById(WORKSPACE_ID)
     if workspace:
@@ -1665,7 +1528,6 @@ def stop():
         command_definition = ui.commandDefinitions.itemById(command_id)
         if command_definition:
             command_definition.deleteMe()
-    _custom_feature_definition = None
     _active_edit_feature = None
     _command_handlers.clear()
     _persistent_handlers.clear()

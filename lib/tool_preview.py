@@ -326,18 +326,6 @@ def render_tool(values):
     return path
 
 
-def render_honeycomb_tool(cell_size, web_thickness, rotation):
-    return render_tool(
-        {
-            'modifier_name': 'Honeycomb Hex Pattern',
-            'cell_size': cell_size,
-            'web_thickness': web_thickness,
-            'rotation': rotation,
-            'tool_rotation': rotation,
-        }
-    )
-
-
 def as_data_uri(path):
     with open(path, 'rb') as image_file:
         encoded = base64.b64encode(image_file.read()).decode('ascii')
