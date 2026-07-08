@@ -2,7 +2,7 @@
 
 Speed Holes is a Fusion 360 Python add-in that creates editable perforation and
 mesh patterns in sheet-like solid bodies. It generates native sketch geometry and
-one through-all extrude-cut feature, with no STL or mesh operations.
+one extrude-cut feature, with no STL or mesh operations.
 
 ## Install
 
@@ -17,68 +17,112 @@ so Fusion reads the updated `type: addin` manifest.
 
 ## Use
 
-1. Open a design containing a solid sheet-like body.
-2. Run **Speed Holes**.
-3. Select the solid body, then a planar face belonging to that body.
-4. To modify more than one body, explicitly select them in **Additional bodies
-   to cut**. The primary and additional body bounds define one pattern area.
-5. Optionally select a point to anchor the pattern origin and/or a straight edge
-   to define the pattern's zero-degree direction. Use the origin X/Y offsets for
-   small adjustments without creating a sketch point.
-6. Set the edge margin, internal borders, partial-cut behavior, and pattern
-   rotation. Rotation is measured from the selected alignment edge when one is
-   supplied.
-7. Leave **Cut depth** on **Selected wall** for simple folded sheet-metal parts,
-   choose **To selected face** when you want to pick the exact stopping face, or
-   choose **Through All** when the selected bodies should be cut completely.
-8. Enable **Borderless** to span the full selected-body area and cross split faces.
-9. Adjust the modifier while watching the lightweight **Cutting tool** image.
-   Click the image to enter the focused tool editor; only controls relevant to
-   the selected preset remain visible and the card updates live. Click **Done**
-   to return to body and pattern controls.
-10. Click **Update Pattern Preview** when you want to recompute the full model.
-   Enable **Auto pattern preview** only when the pattern is small enough for live updates.
-11. Click **OK** to create the pattern.
+The dialog is organized into five sections:
 
-The sketch and cut are grouped under `Speed Holes - <Modifier>` in the timeline.
-To change a pattern, select its sketch or cut and run **Edit Speed Holes** from
-the Add-Ins panel. If the design contains only one Speed Holes pattern, the edit
-command finds it automatically. Editing rebuilds the native sketch and cut in a
-single Fusion transaction.
+1. **Selection** — pick the solid body, the planar pattern face, and any
+   additional bodies that should participate in the same cut.
+2. **Cutting Tool** — the live tool card. Click the card to enter the focused
+   tool editor: a gallery of all presets grouped by category, with only the
+   controls relevant to the selected preset visible. The card updates on every
+   keystroke, shows dimension callouts for the key sizes, and turns red with an
+   inline message when a value is invalid. Click **Done** to return.
+3. **Placement** — optional origin point, alignment edge, X/Y origin offsets,
+   and the pattern angle. Rotation is measured from the alignment edge when one
+   is supplied.
+4. **Borders & Partial Cuts** — external border margin, internal borders around
+   existing cutouts, partial-cut behaviour, and the fill-small-holes filter.
+5. **Cut Depth & Preview** — Selected wall / To selected face / Through All,
+   plus the pattern preview controls. Click **Update Pattern Preview** to
+   recompute the full model; enable **Auto pattern preview** only for small
+   patterns.
+
+Click **OK** to create the pattern. The sketch and cut are grouped under
+`Speed Holes - <Preset>` in the timeline. To change a pattern, select its sketch
+or cut and run **Edit Speed Holes**; if the design contains only one Speed Holes
+pattern the edit command finds it automatically. Editing rebuilds the native
+sketch and cut in a single transaction.
+
+Your settings are remembered: every successful cut saves the dialog state to
+`~/.speed_holes/last_settings.json`, and the next new pattern starts from those
+values. Editing an existing pattern always restores that pattern's own saved
+settings from its feature attributes.
+
+## Presets
+
+| Category | Presets |
+|---|---|
+| Grids | Round Hole Grid, Staggered Round Holes, Square Grid, Teardrop Holes, Hexagon Hole Grid, Rounded Rectangle Grid (with brick stagger), Cross Grid |
+| Slots | Rounded Slots, Staggered Rounded Slots, Chevron Slots |
+| Meshes | Honeycomb Hex Pattern, Diamond Mesh, Triangle Mesh |
+| Radial | Radial Spoke Pattern |
+| Gradient | Gradient Hole Pattern (horizontal / vertical / radial sizing, square-grid or radial-ring layout, fixed or size-following spacing) |
+
+Cell size is the centre-to-centre pitch for grid presets. Tool-specific inputs
+control the opening itself (diameter, slot length/width, hexagon width, teardrop
+length, rectangle size and corner radius, cross size and arm width, chevron
+angle, spoke radii, gradient diameters).
 
 ## Current Behaviour
 
-- Pre-made modifiers:
-  - Honeycomb / hex pattern
-  - Round hole grid
-  - Staggered round holes
-  - Rounded slots
-  - Staggered rounded slots
-  - Diamond mesh
-  - Square grid
-  - Triangle mesh
-  - Radial spoke pattern
-  - Gradient hole pattern
-- Modifier-specific controls and live cutting-tool cards
 - Any planar face on a selected solid body
 - Sampled planar face borders with margins that follow curved and spline edges
 - Optional partial cuts clipped by the selected face border
 - Optional internal borders with a separate margin around existing cutouts
-- Rotated layouts and cuts limited to the selected participant body
+- Rotated layouts and cuts limited to the selected participant bodies
 - Optional point-based pattern origin, X/Y origin offsets, and straight-edge alignment
 - Selected-wall, user-selected extent face, and Through All cut depth modes
 - Borderless mode across split faces and selected bodies/components, bounded to
-  one cell beyond their combined rectangle
-- Borderless overrun never changes cut scope: only explicitly selected bodies
-  are modified, while crossing openings become partial edge cuts
+  one cell beyond their combined rectangle; overrun never changes cut scope
 - Persistent Speed Holes metadata and a dedicated edit command
-- Photoshop-style lightweight tool preview plus explicit full-pattern preview
+- Live SVG cutting-tool card with dimension callouts and invalid-input messages
 - Transactional live preview for patterns up to 500 openings
 - Warning above 500 holes and a hard safety limit of 1500
 - One sketch and one cut feature per command execution
 
 Fusion stores length values internally in centimetres; value command inputs and
 the units manager handle conversion from displayed expressions such as `40 mm`.
+
+## Architecture
+
+```
+Speed Holes.py                  entry point
+commands/speed_holes_command.py dialog, handlers, HTML bridge, persistence
+modifiers/engine.py             shared machinery: region checks, partial
+                                boundaries, profile filtering, cut extents
+modifiers/pattern_library.py    registry adapter: inputs, validation, and
+                                geometry dispatch driven by the preset registry
+modifiers/presets/              one pure-Python module per preset + descriptors
+lib/spec_clipping.py            pure 2D helpers (no adsk imports)
+lib/preview_model.py            pure SVG-scene builder for the tool cards
+lib/user_settings.py            last-used settings persistence
+resources/tool_editor/          clickable tool card + preset gallery (SVG)
+resources/tool_selected/        read-only selected-tool banner (SVG)
+```
+
+Preset modules never import `adsk`, so all pattern geometry is unit-testable
+outside Fusion:
+
+```
+py -3 -m unittest discover -s tests
+```
+
+## Add Another Preset
+
+Create one module under `modifiers/presets/` exposing a `Preset` descriptor:
+
+1. Write a pure `generate_specs(frame, params)` that emits openings through
+   `frame.emit(spec, sample_points)`. Specs are dicts of type `circle`, `slot`,
+   `polygon`, `teardrop`, or `rounded_rect`; `frame.grid_centers(...)` and
+   `frame.radial_centers(...)` provide layouts.
+2. Add a `validate(params)` raising `ValueError` with clear messages.
+3. Declare any new dialog inputs as `InputDef`s owned by the preset. The input
+   `id` doubles as the persisted-settings key — never rename existing ids or
+   preset display names; saved designs depend on them.
+4. Register the preset in `PRESETS` in `modifiers/presets/__init__.py`.
+
+Everything else — dropdown/gallery entries, input visibility, settings
+persistence, defaults, validation dispatch, and the SVG preview — derives from
+the registry automatically.
 
 ## Known Limitations
 
@@ -89,36 +133,13 @@ the units manager handle conversion from displayed expressions such as `40 mm`.
   scope native and editable, but very small or highly tangled boundary fragments
   can still be sensitive to Fusion's profile solver. The fill-small-holes filter
   compares the actual split profile area against the original cutter area.
-- Borderless mode creates complete tools up to one cell beyond the selected-body
-  rectangle while still limiting the cut to explicitly selected bodies.
 - The selected face must be planar. Selected-wall cut depth estimates the nearest
-  opposite parallel face as the local wall thickness. To selected face and
-  selected-wall modes both try the cut in each extrusion direction so they remain
-  tolerant of face/sketch normal direction.
-- Cell size is the centre-to-centre pitch for grid presets. Tool-specific size
-  inputs control circles, slots, diamonds, radial openings, and horizontal,
-  vertical, or origin-centred radial gradients.
-- Gradient holes support reversible sizing, square-grid or concentric-ring
-  layouts, and either fixed centre spacing or a size-following minimum web gap.
+  opposite parallel face as the local wall thickness; To selected face and
+  selected-wall modes try the cut in both extrusion directions.
 - Very dense native sketches can still be slow even below the safety limit.
-- Autodesk's preview Custom Feature API rejects this pattern in the current Fusion
-  build (`make params invalid`). Speed Holes therefore uses a stable native
-  timeline group and dedicated edit command instead.
-- User-selected keep-out regions, automatic recompute after source-face resizing,
-  and custom cut depth are roadmap items.
-
-## Add Another Modifier
-
-Create a class under `modifiers/` that derives from `BaseModifier` and implements:
-
-- `create_inputs(command_inputs)` for its dialog controls
-- `read_inputs(command_inputs)` for normalized values
-- `validate(context, params)` for clear input errors
-- `generate(context, params)` for the sketch and feature creation
-
-Then register an instance in `commands/speed_holes_command.py`, add it to the
-modifier dropdown, and route input creation/validation/generation through the
-selected instance. Shared coordinate and Fusion helpers live in `lib/`.
-
-Good next modules include expanded-metal openings, louvers/vents, custom imported
-profiles, and user-selected keep-out regions.
+- Autodesk's preview Custom Feature API rejects this pattern in the current
+  Fusion build (`make params invalid`), so Speed Holes uses a stable native
+  timeline group and a dedicated edit command instead.
+- User-selected keep-out regions, automatic recompute after source-face
+  resizing, and custom cut depth are roadmap items. Good next presets include
+  expanded-metal openings, louver/vent slats, and custom imported profiles.
