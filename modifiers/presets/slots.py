@@ -43,6 +43,7 @@ ROUNDED_SLOTS = Preset(
         InputDef('slot_length', 'Slot length', 'value', '30 mm', scope='tool', group='tool'),
         InputDef('slot_width', 'Slot width', 'value', '10 mm', scope='tool', group='tool'),
     ),
+    preview_dim='slot_length',
 )
 
 STAGGERED_SLOTS = Preset(
@@ -52,4 +53,5 @@ STAGGERED_SLOTS = Preset(
     inputs=('cell_size', 'tool_rotation', 'slot_length', 'slot_width'),
     generate_specs=_generator(True),
     validate=validate,
+    preview_dim='slot_length',
 )

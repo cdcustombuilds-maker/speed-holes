@@ -141,6 +141,15 @@ def _adaptive(params):
     return params.get('gradient_spacing') == 'Follow hole size'
 
 
+def preview_view(params):
+    pitch = (
+        params['gradient_min_diameter'] + params['web_thickness']
+        if _adaptive(params) else params['cell_size']
+    )
+    pitch = max(pitch, 0.1)
+    return (5.2 * pitch, 3.4 * pitch)
+
+
 def borderless_overrun(params):
     overrun = params['cell_size']
     if _adaptive(params):
@@ -187,4 +196,5 @@ PRESET = Preset(
     allows_web_ge_cell=_adaptive,
     borderless_overrun=borderless_overrun,
     short_name='Gradient Hole',
+    preview_view=preview_view,
 )

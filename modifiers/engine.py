@@ -27,6 +27,7 @@ from lib.spec_clipping import (
 )
 from modifiers.base_modifier import BaseModifier
 from modifiers.presets import SHARED_INPUT_DEFS
+from modifiers.presets._shared import validate_shared_params
 
 
 def create_input_from_def(command_inputs, definition):
@@ -111,39 +112,7 @@ class PatternEngineModifier(BaseModifier):
         )
 
     def validate_shared(self, context, params, allow_web_ge_cell=False):
-        cell = params['cell_size']
-        web = params['web_thickness']
-        margin = params['edge_margin']
-        if cell <= 0:
-            raise ValueError('Cell size must be greater than zero.')
-        if web <= 0:
-            raise ValueError('Web thickness must be greater than zero.')
-        if web >= cell and not allow_web_ge_cell:
-            raise ValueError('Web thickness must be smaller than cell size.')
-        if not params['borderless'] and margin < 0:
-            raise ValueError('External border margin cannot be negative.')
-        if (
-            not params['borderless']
-            and params.get('internal_borders', True)
-            and params.get('internal_border_margin', 0.0) < 0
-        ):
-            raise ValueError('Internal border margin cannot be negative.')
-        if not 0 <= params.get('fill_small_holes', 0) <= 100:
-            raise ValueError('Fill small holes must be between 0 and 100 percent.')
-        if (
-            params.get('cut_depth') == 'To selected face'
-            and context
-            and not context.get('cut_extent_face')
-        ):
-            raise ValueError('Select a cut extent face, or choose another cut depth.')
-        if (
-            params.get('cut_depth') == 'To selected face'
-            and context
-            and context.get('cut_extent_face')
-            and context.get('face')
-            and context['cut_extent_face'].entityToken == context['face'].entityToken
-        ):
-            raise ValueError('The cut extent face must be different from the patterned face.')
+        validate_shared_params(params, allow_web_ge_cell, context)
 
     @staticmethod
     def _apply_origin_offset(origin_x, origin_y, params):

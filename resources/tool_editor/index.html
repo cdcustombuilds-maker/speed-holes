@@ -17,16 +17,21 @@
     .thumb.active {
       border-color: #f2a33a; box-shadow: inset 0 0 0 2px #f2a33a;
     }
-    img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    svg { width: 100%; height: 100%; display: block; }
     .label {
       position: absolute; left: 7px; right: 7px; bottom: 7px; padding: 4px 6px;
       background: rgba(20,23,27,.82); border-radius: 4px; font-size: 12px;
       line-height: 1.15; text-align: left;
     }
+    .label.invalid { color: #ff9d99; }
     .hint { float: right; color: #f09a50; }
     #gallery {
       display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding-right: 4px;
       max-height: 420px; overflow-y: auto;
+    }
+    .cat {
+      grid-column: 1 / -1; color: #9aa4b1; font-size: 10px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .08em; margin: 4px 2px 0;
     }
     .thumb {
       height: 76px; padding: 0; border-radius: 6px; border: 1px solid #555d68;
@@ -45,40 +50,181 @@
 </head>
 <body>
   <button id="tool" title="Click to edit the cutting tool">
-    <img id="image" alt="Cutting tool preview">
-    <div class="label"><span id="name">Cutting Tool</span><span class="hint">Click to edit</span></div>
+    <svg id="card" viewBox="0 0 320 176" preserveAspectRatio="xMidYMid meet"></svg>
+    <div id="cardLabel" class="label"><span id="name">Cutting Tool</span><span class="hint" id="hint">Click to edit</span></div>
   </button>
   <div id="gallery"></div>
   <script>
+    // Scene renderer — keep in sync with resources/tool_selected/index.html.
+    const COLORS = {
+      background: '#262a30', material: '#525962', cut: '#eb7e23',
+      invalid: '#eb4e4a', construction: '#5ba9ff', text: '#e8ecf1',
+    };
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const el = (name, attrs) => {
+      const node = document.createElementNS(SVG_NS, name);
+      for (const key in attrs) node.setAttribute(key, attrs[key]);
+      return node;
+    };
+    function renderScene(svg, scene, width, height) {
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      svg.innerHTML = '';
+      svg.appendChild(el('rect', { x: 0, y: 0, width, height, fill: COLORS.background }));
+      if (!scene || !scene.view || !scene.view.w || !scene.view.h) return;
+      const scale = Math.min(width / scene.view.w, height / scene.view.h);
+      const tx = (x) => width * 0.5 + x * scale;
+      const ty = (y) => height * 0.5 - y * scale;
+      const cutColor = scene.valid === false ? COLORS.invalid : COLORS.cut;
+      if (scene.material !== false) {
+        svg.appendChild(el('rect', {
+          x: 4, y: 4, width: width - 8, height: height - 8, rx: 3, fill: COLORS.material,
+        }));
+        svg.appendChild(el('rect', {
+          x: 4, y: 4, width: width - 8, height: height - 8, rx: 3, fill: 'none',
+          stroke: COLORS.construction, 'stroke-width': 1,
+          'stroke-dasharray': '5 4', opacity: 0.65,
+        }));
+      }
+      (scene.shapes || []).forEach((shape) => {
+        if (shape.t === 'circle') {
+          svg.appendChild(el('circle', {
+            cx: tx(shape.cx), cy: ty(shape.cy), r: Math.max(shape.r * scale, 0.6),
+            fill: COLORS.background, stroke: cutColor, 'stroke-width': 1.6,
+          }));
+        } else if (shape.t === 'poly') {
+          const points = shape.pts
+            .map((p) => `${tx(p[0]).toFixed(2)},${ty(p[1]).toFixed(2)}`).join(' ');
+          svg.appendChild(el('polygon', {
+            points, fill: COLORS.background, stroke: cutColor,
+            'stroke-width': 1.6, 'stroke-linejoin': 'round',
+          }));
+        }
+      });
+      (scene.construction || []).forEach((item) => {
+        if (item.t === 'cross') {
+          const size = item.size * scale;
+          const cx = tx(item.cx), cy = ty(item.cy);
+          svg.appendChild(el('line', {
+            x1: cx - size, y1: cy, x2: cx + size, y2: cy,
+            stroke: COLORS.construction, 'stroke-width': 1.4,
+          }));
+          svg.appendChild(el('line', {
+            x1: cx, y1: cy - size, x2: cx, y2: cy + size,
+            stroke: COLORS.construction, 'stroke-width': 1.4,
+          }));
+        } else if (item.t === 'circle') {
+          svg.appendChild(el('circle', {
+            cx: tx(item.cx), cy: ty(item.cy), r: item.r * scale, fill: 'none',
+            stroke: COLORS.construction, 'stroke-width': 1.2,
+            'stroke-dasharray': item.dashed ? '5 4' : 'none', opacity: 0.85,
+          }));
+        } else if (item.t === 'rect') {
+          svg.appendChild(el('rect', {
+            x: tx(item.x), y: ty(item.y + item.h), width: item.w * scale, height: item.h * scale,
+            fill: 'none', stroke: COLORS.construction, 'stroke-width': 1.2,
+            'stroke-dasharray': item.dashed ? '5 4' : 'none', opacity: 0.85,
+          }));
+        }
+      });
+      (scene.callouts || []).forEach((callout) => {
+        if (callout.t !== 'dim') return;
+        const x1 = tx(callout.p1[0]), y1 = ty(callout.p1[1]);
+        const x2 = tx(callout.p2[0]), y2 = ty(callout.p2[1]);
+        const dx = x2 - x1, dy = y2 - y1;
+        const length = Math.hypot(dx, dy) || 1;
+        const nx = -dy / length, ny = dx / length;
+        const off = (callout.side || 1) * 13;
+        const ox = nx * off, oy = ny * off;
+        const thin = { stroke: COLORS.text, 'stroke-width': 1, opacity: 0.75 };
+        svg.appendChild(el('line', { x1, y1, x2: x1 + ox, y2: y1 + oy, ...thin }));
+        svg.appendChild(el('line', { x1: x2, y1: y2, x2: x2 + ox, y2: y2 + oy, ...thin }));
+        svg.appendChild(el('line', {
+          x1: x1 + ox, y1: y1 + oy, x2: x2 + ox, y2: y2 + oy,
+          stroke: COLORS.text, 'stroke-width': 1.2,
+        }));
+        [[x1 + ox, y1 + oy], [x2 + ox, y2 + oy]].forEach(([px, py]) => {
+          svg.appendChild(el('circle', { cx: px, cy: py, r: 2, fill: COLORS.text }));
+        });
+        const labelOff = off + Math.sign(off) * 11;
+        const label = el('text', {
+          x: (x1 + x2) * 0.5 + nx * labelOff,
+          y: (y1 + y2) * 0.5 + ny * labelOff + 3.5,
+          fill: COLORS.text, 'font-size': 11, 'text-anchor': 'middle',
+          stroke: COLORS.background, 'stroke-width': 3, 'paint-order': 'stroke',
+        });
+        label.textContent = callout.label;
+        svg.appendChild(label);
+      });
+    }
+
     const send = (action, data) => window.adsk.fusionSendData(action, JSON.stringify(data || {}));
+    const CATEGORY_ORDER = ['Grids', 'Slots', 'Meshes', 'Radial', 'Gradient'];
     let selectedName = '';
+    let galleryItems = [];
     document.getElementById('tool').addEventListener('click', () => send('openToolEditor'));
     const shortName = (name) => name.replace(' Pattern', '').replace(' Holes', '').replace(' Grid', '');
-    const renderGallery = (items) => {
-      const gallery = document.getElementById('gallery');
-      gallery.innerHTML = '';
-      items.forEach((item) => {
-        const button = document.createElement('button');
-        button.className = `thumb${item.name === selectedName ? ' active' : ''}`;
-        button.title = item.name;
-        button.innerHTML = `<img alt=""><span></span>`;
-        button.querySelector('img').src = item.image;
-        button.querySelector('img').alt = item.name;
-        button.querySelector('span').textContent = shortName(item.name);
-        button.addEventListener('click', () => send('selectModifier', { name: item.name }));
-        gallery.appendChild(button);
+    const setActiveThumb = () => {
+      document.querySelectorAll('.thumb').forEach((thumb) => {
+        thumb.classList.toggle('active', thumb.dataset.name === selectedName);
       });
     };
+    const renderGallery = () => {
+      const gallery = document.getElementById('gallery');
+      gallery.innerHTML = '';
+      const byCategory = {};
+      galleryItems.forEach((item) => {
+        (byCategory[item.category] = byCategory[item.category] || []).push(item);
+      });
+      const categories = CATEGORY_ORDER.filter((c) => byCategory[c]).concat(
+        Object.keys(byCategory).filter((c) => !CATEGORY_ORDER.includes(c))
+      );
+      categories.forEach((category) => {
+        const header = document.createElement('div');
+        header.className = 'cat';
+        header.textContent = category;
+        gallery.appendChild(header);
+        byCategory[category].forEach((item) => {
+          const button = document.createElement('button');
+          button.className = 'thumb';
+          button.dataset.name = item.name;
+          button.title = item.name;
+          const svg = document.createElementNS(SVG_NS, 'svg');
+          svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+          button.appendChild(svg);
+          const span = document.createElement('span');
+          span.textContent = shortName(item.name);
+          button.appendChild(span);
+          renderScene(svg, item.scene, 160, 100);
+          button.addEventListener('click', () => send('selectModifier', { name: item.name }));
+          gallery.appendChild(button);
+        });
+      });
+      setActiveThumb();
+    };
     window.fusionJavaScriptHandler = {
-      handle: function(action, data) {
-        if (action === 'updateTool') {
-          const value = JSON.parse(data);
-          selectedName = value.name;
-          document.getElementById('image').src = value.image;
-          document.getElementById('name').textContent = value.name;
-          document.getElementById('tool').style.display = value.mode === 'editor' ? 'none' : 'block';
-          document.getElementById('gallery').style.display = value.mode === 'editor' ? 'grid' : 'none';
-          renderGallery(value.thumbnails || []);
+      handle: function (action, data) {
+        try {
+          if (action === 'updateTool') {
+            const value = JSON.parse(data);
+            selectedName = value.name;
+            renderScene(document.getElementById('card'), value.scene, 320, 176);
+            const invalid = value.scene && value.scene.valid === false;
+            const label = document.getElementById('cardLabel');
+            label.classList.toggle('invalid', invalid);
+            document.getElementById('name').textContent =
+              invalid && value.scene.message ? value.scene.message : value.name;
+            document.getElementById('hint').style.display = invalid ? 'none' : 'inline';
+            document.getElementById('tool').style.display = value.mode === 'editor' ? 'none' : 'block';
+            document.getElementById('gallery').style.display = value.mode === 'editor' ? 'grid' : 'none';
+            setActiveThumb();
+          } else if (action === 'updateGallery') {
+            const value = JSON.parse(data);
+            selectedName = value.selected || selectedName;
+            galleryItems = value.items || [];
+            renderGallery();
+          }
+        } catch (error) {
+          // Never propagate into Fusion's event bridge.
         }
         return 'OK';
       }

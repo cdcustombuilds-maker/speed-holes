@@ -9,8 +9,9 @@ import adsk.core
 import adsk.fusion
 
 from lib.fusion_helpers import active_design, show_error
-from lib import tool_preview
+from lib import preview_model
 from lib import user_settings
+from modifiers.engine import read_input_from_def
 from modifiers.pattern_library import PatternLibraryModifier
 from modifiers.presets import (
     ALL_INPUT_DEFS,
@@ -38,7 +39,7 @@ _preview_result_valid = False
 _pattern_preview_requested = False
 _origin_only_change = False
 _preserved_selection_entities = {}
-_tool_card_cache = {}
+_gallery_items = None
 _selection_graphics_group = None
 _origin_graphics_group = None
 _PREVIEW_STATUS_READY = 'Ready.'
@@ -791,59 +792,57 @@ def _update_tool_input_visibility(inputs, editor_focused=False):
 
 
 def _tool_preview_values(inputs):
+    """Current registry-input values plus display expressions for callouts."""
     selected = _input(inputs, 'modifier').selectedItem
     values = {'modifier_name': selected.name if selected else _modifier.name}
-    for input_id in (
-        'cell_size', 'web_thickness', 'rotation', 'tool_rotation', 'hole_diameter',
-        'slot_length', 'slot_width', 'diamond_width', 'diamond_height',
-        'radial_inner_radius', 'radial_outer_radius', 'radial_spoke_width',
-        'gradient_min_diameter', 'gradient_max_diameter',
-    ):
-        values[input_id] = _input(inputs, input_id).value
-    values['radial_spoke_count'] = _input(inputs, 'radial_spoke_count').value
-    values['gradient_axis'] = _input(inputs, 'gradient_axis').selectedItem.name
-    values['gradient_reverse'] = bool(_input(inputs, 'gradient_reverse').value)
-    values['gradient_layout'] = _input(inputs, 'gradient_layout').selectedItem.name
-    values['gradient_spacing'] = _input(inputs, 'gradient_spacing').selectedItem.name
-    return values
+    expressions = {}
+    for definition in ALL_INPUT_DEFS:
+        item = _input(inputs, definition.id)
+        if not item:
+            continue
+        values[definition.id] = read_input_from_def(inputs, definition)
+        if definition.kind == 'value':
+            expressions[definition.id] = item.expression
+    return values, expressions
 
 
-def _send_tool_card(inputs):
+def _send_tool_scene(inputs):
+    """Send the live cutting-tool scene to both browser cards."""
     browser = _input(inputs, 'tool_preview')
-    selected_browser = _input(inputs, 'tool_selected_preview')
-    values = _tool_preview_values(inputs)
-    cache_key = json.dumps(values, sort_keys=True, separators=(',', ':'))
-    cached = _tool_card_cache.get(cache_key)
-    if cached:
-        image = cached['image']
-        thumbnails = cached['thumbnails']
-    else:
-        path = tool_preview.render_tool(values)
-        image = tool_preview.as_data_uri(path)
-        thumbnails = []
-        for name in _modifier.names:
-            thumbnail_values = dict(values)
-            thumbnail_values['modifier_name'] = name
-            thumbnail_path = tool_preview.render_tool(thumbnail_values)
-            thumbnails.append(
-                {
-                    'name': name,
-                    'image': tool_preview.as_data_uri(thumbnail_path),
-                }
-            )
-        _tool_card_cache.clear()
-        _tool_card_cache[cache_key] = {'image': image, 'thumbnails': thumbnails}
+    if not browser:
+        return
+    values, expressions = _tool_preview_values(inputs)
+    name = values['modifier_name']
+    scene = preview_model.build_scene(preset_for(name), values, expressions)
     payload = json.dumps(
         {
-            'name': _input(inputs, 'modifier').selectedItem.name,
-            'image': image,
+            'name': name,
             'mode': 'editor' if _tool_editor_focused(inputs) else 'main',
-            'thumbnails': thumbnails,
+            'scene': scene,
         }
     )
     browser.sendInfoToHTML('updateTool', payload)
+    selected_browser = _input(inputs, 'tool_selected_preview')
     if selected_browser:
         selected_browser.sendInfoToHTML('updateTool', payload)
+
+
+def _send_gallery(inputs):
+    """Send the preset gallery (default-value thumbnails, built once)."""
+    global _gallery_items
+    browser = _input(inputs, 'tool_preview')
+    if not browser:
+        return
+    if _gallery_items is None:
+        _gallery_items = preview_model.build_gallery()
+    modifier = _input(inputs, 'modifier').selectedItem
+    payload = json.dumps(
+        {
+            'selected': modifier.name if modifier else _modifier.name,
+            'items': _gallery_items,
+        }
+    )
+    browser.sendInfoToHTML('updateGallery', payload)
 
 
 def _tool_editor_focused(inputs):
@@ -864,7 +863,7 @@ def _select_modifier(inputs, name):
     if not matched:
         return
     _update_tool_input_visibility(inputs, _tool_editor_focused(inputs))
-    _send_tool_card(inputs)
+    _send_tool_scene(inputs)
 
 
 def _set_tool_editor_focus(inputs, focused):
@@ -898,7 +897,7 @@ def _set_tool_editor_focus(inputs, focused):
         _sync_border_inputs(inputs)
         _restore_selection_inputs(inputs)
         _update_selection_graphics(inputs)
-    _send_tool_card(inputs)
+    _send_tool_scene(inputs)
 
 
 def _sync_border_inputs(inputs):
@@ -1218,7 +1217,8 @@ class ToolCardHTMLHandler(adsk.core.HTMLEventHandler):
                 data = json.loads(args.data or '{}')
                 _select_modifier(self.inputs, data.get('name', ''))
             elif args.action == 'ready':
-                _send_tool_card(self.inputs)
+                _send_gallery(self.inputs)
+                _send_tool_scene(self.inputs)
             args.returnData = 'OK'
         except Exception:
             adsk.core.Application.get().log(
@@ -1260,7 +1260,7 @@ class InputChangedHandler(adsk.core.InputChangedEventHandler):
             _set_tool_editor_focus(args.inputs, False)
         if input_id == 'modifier' or input_id in _modifier.tool_input_ids:
             try:
-                _send_tool_card(args.inputs)
+                _send_tool_scene(args.inputs)
             except Exception:
                 adsk.core.Application.get().log(
                     'Speed Holes tool preview failed:\n{}'.format(traceback.format_exc())
@@ -1432,16 +1432,15 @@ class DestroyHandler(adsk.core.CommandEventHandler):
 
     def notify(self, args):
         global _active_edit_feature, _preview_result_valid, _pattern_preview_requested
-        global _preserved_selection_entities
+        global _preserved_selection_entities, _gallery_items
         if self.editing:
             _active_edit_feature = None
         _preview_result_valid = False
         _pattern_preview_requested = False
         _preserved_selection_entities = {}
-        _tool_card_cache.clear()
+        _gallery_items = None
         _clear_selection_graphics()
         _clear_origin_graphics()
-        tool_preview.cleanup()
         _command_handlers.clear()
 
 

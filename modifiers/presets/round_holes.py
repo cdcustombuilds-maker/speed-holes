@@ -35,6 +35,7 @@ ROUND_GRID = Preset(
     input_defs=(
         InputDef('hole_diameter', 'Hole diameter', 'value', '20 mm', scope='tool', group='tool'),
     ),
+    preview_dim='hole_diameter',
 )
 
 STAGGERED_ROUND = Preset(
@@ -44,4 +45,5 @@ STAGGERED_ROUND = Preset(
     inputs=('cell_size', 'hole_diameter'),
     generate_specs=_generator(True),
     validate=validate,
+    preview_dim='hole_diameter',
 )

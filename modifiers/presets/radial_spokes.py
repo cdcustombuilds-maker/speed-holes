@@ -48,6 +48,30 @@ def generate_specs(frame, params):
             return
 
 
+def preview_view(params):
+    outer = max(params['radial_outer_radius'], 0.1)
+    return (2.5 * outer, 2.3 * outer)
+
+
+def preview_annotations(params, expr):
+    outer = params['radial_outer_radius']
+    diagonal = outer * math.cos(math.pi / 4.0)
+    return {
+        'construction': [
+            {'t': 'circle', 'cx': 0.0, 'cy': 0.0, 'r': outer, 'dashed': True},
+        ],
+        'callouts': [
+            {
+                't': 'dim',
+                'p1': [0.0, 0.0],
+                'p2': [diagonal, diagonal],
+                'label': expr('radial_outer_radius'),
+                'side': 1,
+            },
+        ],
+    }
+
+
 PRESET = Preset(
     name='Radial Spoke Pattern',
     slug='radial_spokes',
@@ -67,4 +91,6 @@ PRESET = Preset(
         InputDef('radial_spoke_count', 'Spoke count', 'int_spinner', 12, min_value=3, max_value=100, step=1, scope='pattern', group='tool'),
     ),
     short_name='Radial Spoke',
+    preview_view=preview_view,
+    preview_annotations=preview_annotations,
 )

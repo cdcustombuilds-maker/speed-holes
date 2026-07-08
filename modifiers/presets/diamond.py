@@ -21,6 +21,12 @@ def generate_specs(frame, params):
             return
 
 
+def preview_view(params):
+    pitch_x = max(params['diamond_width'] + params['web_thickness'], 0.1)
+    pitch_y = max(params['diamond_height'] + params['web_thickness'], 0.1)
+    return (3.3 * pitch_x, 2.4 * pitch_y)
+
+
 PRESET = Preset(
     name='Diamond Mesh',
     slug='diamond',
@@ -32,4 +38,6 @@ PRESET = Preset(
         InputDef('diamond_width', 'Diamond width', 'value', '28 mm', scope='tool', group='tool'),
         InputDef('diamond_height', 'Diamond height', 'value', '20 mm', scope='tool', group='tool'),
     ),
+    preview_view=preview_view,
+    preview_dim='diamond_width',
 )

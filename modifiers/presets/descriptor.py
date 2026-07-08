@@ -5,7 +5,7 @@ pure descriptions plus pure geometry generators, so they can be unit-tested
 outside Fusion and rendered by the preview model without a live design.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,14 @@ class Preset:
     # historically behaved this way; preserved to avoid regressions.
     keep_full_partial: bool = False
     short_name: str = ''
+    # Preview scene hooks (lib/preview_model.py):
+    # callable(params) -> (width, height) of the abstract preview viewport.
+    preview_view: object = None
+    # Input id whose value spans the origin shape; drawn as a dimension callout.
+    preview_dim: str = ''
+    # callable(params, expr) -> {'construction': [...], 'callouts': [...]}
+    # replacing the default callout builder (expr maps input id -> display text).
+    preview_annotations: object = None
 
     def display_short_name(self):
         return self.short_name or self.name.replace(' Pattern', '')
