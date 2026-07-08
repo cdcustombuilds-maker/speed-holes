@@ -1322,7 +1322,12 @@ class InputChangedHandler(adsk.core.InputChangedEventHandler):
         elif origin_only_input:
             _pattern_preview_requested = False
             _set_preview_status(args.inputs, 'Origin marker updated.')
-        elif input_id not in ('tool_preview', 'tool_selected_preview'):
+        elif (
+            input_id not in ('tool_preview', 'tool_selected_preview', 'close_tool_editor')
+            and input_id not in _GROUP_IDS
+        ):
+            # Group expand/collapse and editor navigation are UI-only; they
+            # must not mark the model preview stale.
             _pattern_preview_requested = bool(_input(args.inputs, 'preview').value)
             _set_preview_status(args.inputs, 'Preview update pending...')
 
