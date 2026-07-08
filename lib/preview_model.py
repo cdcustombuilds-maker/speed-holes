@@ -13,7 +13,9 @@ from modifiers.presets import ALL_INPUT_DEFS, PRESETS
 from modifiers.presets._shared import (
     Frame,
     sample_circle,
+    sample_rounded_rect,
     sample_slot,
+    sample_teardrop,
     validate_shared_params,
 )
 
@@ -71,6 +73,23 @@ def _shape_from_spec(spec):
             spec['center'][1],
             spec['length'],
             spec['width'],
+            spec['angle'],
+        )
+    elif spec['type'] == 'teardrop':
+        points = sample_teardrop(
+            spec['center'][0],
+            spec['center'][1],
+            spec['radius'],
+            spec['length'],
+            spec['angle'],
+        )
+    elif spec['type'] == 'rounded_rect':
+        points = sample_rounded_rect(
+            spec['center'][0],
+            spec['center'][1],
+            spec['width'],
+            spec['height'],
+            spec['radius'],
             spec['angle'],
         )
     else:

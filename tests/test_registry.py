@@ -96,22 +96,33 @@ LEGACY_RELEVANT = {
 }
 
 
+NEW_PRESET_NAMES = (
+    'Teardrop Holes',
+    'Hexagon Hole Grid',
+    'Rounded Rectangle Grid',
+    'Cross Grid',
+    'Chevron Slots',
+)
+
+
 class RegistrySnapshotTests(unittest.TestCase):
     def test_preset_names_and_order_are_frozen(self):
-        self.assertEqual(
-            tuple(preset.name for preset in presets.PRESETS), LEGACY_PRESET_NAMES
-        )
-        self.assertEqual(tuple(presets.REGISTRY), LEGACY_PRESET_NAMES)
+        names = tuple(preset.name for preset in presets.PRESETS)
+        self.assertEqual(names[:len(LEGACY_PRESET_NAMES)], LEGACY_PRESET_NAMES)
+        self.assertEqual(names, LEGACY_PRESET_NAMES + NEW_PRESET_NAMES)
+        self.assertEqual(tuple(presets.REGISTRY), names)
 
-    def test_default_settings_match_legacy_literal(self):
-        self.assertEqual(presets.default_settings(), LEGACY_DEFAULT_SETTINGS)
+    def test_default_settings_keep_every_legacy_key_and_value(self):
+        settings = presets.default_settings()
+        for key, value in LEGACY_DEFAULT_SETTINGS.items():
+            self.assertEqual(settings[key], value, key)
 
-    def test_scope_derivations_match_legacy_id_sets(self):
-        self.assertEqual(set(presets.TOOL_SCOPE_IDS), LEGACY_TOOL_SHAPE_IDS)
-        self.assertEqual(set(presets.PATTERN_SCOPE_IDS), LEGACY_PATTERN_IDS)
+    def test_scope_derivations_include_legacy_id_sets(self):
+        self.assertTrue(LEGACY_TOOL_SHAPE_IDS <= set(presets.TOOL_SCOPE_IDS))
+        self.assertTrue(LEGACY_PATTERN_IDS <= set(presets.PATTERN_SCOPE_IDS))
         self.assertEqual(
             set(presets.TOOL_INPUT_IDS),
-            LEGACY_TOOL_SHAPE_IDS | LEGACY_PATTERN_IDS,
+            set(presets.TOOL_SCOPE_IDS) | set(presets.PATTERN_SCOPE_IDS),
         )
 
     def test_relevant_inputs_match_legacy_table(self):

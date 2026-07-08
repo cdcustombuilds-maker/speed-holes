@@ -23,7 +23,12 @@ from modifiers.presets import (
     Frame,
     preset_for,
 )
-from modifiers.presets._shared import sample_circle, sample_slot
+from modifiers.presets._shared import (
+    sample_circle,
+    sample_rounded_rect,
+    sample_slot,
+    sample_teardrop,
+)
 
 
 class PatternLibraryModifier(PatternEngineModifier):
@@ -205,6 +210,64 @@ class PatternLibraryModifier(PatternEngineModifier):
         lines.addByTwoPoints(point(bottom_right), point(bottom_left))
         arcs.addByCenterStartSweep(point(left), point(bottom_left), -math.pi)
 
+    @staticmethod
+    def _draw_teardrop(sketch, spec):
+        cx, cy = spec['center']
+        radius = spec['radius']
+        angle = spec['angle']
+        apex_distance = spec['length'] - radius
+        phi = math.acos(max(-1.0, min(1.0, radius / apex_distance)))
+        point = lambda x, y: adsk.core.Point3D.create(x, y, 0)
+        tangent_plus = point(
+            cx + radius * math.cos(angle + phi), cy + radius * math.sin(angle + phi)
+        )
+        apex = point(
+            cx + apex_distance * math.cos(angle), cy + apex_distance * math.sin(angle)
+        )
+        arcs = sketch.sketchCurves.sketchArcs
+        lines = sketch.sketchCurves.sketchLines
+        # Major arc from T+ counter-clockwise around the back of the circle to
+        # T-. The tangent lines reuse the arc's own endpoints so the profile
+        # solver sees one exactly closed loop.
+        arc = arcs.addByCenterStartSweep(
+            point(cx, cy), tangent_plus, 2.0 * math.pi - 2.0 * phi
+        )
+        line = lines.addByTwoPoints(arc.endSketchPoint, apex)
+        lines.addByTwoPoints(line.endSketchPoint, arc.startSketchPoint)
+
+    @staticmethod
+    def _draw_rounded_rect(sketch, spec):
+        cx, cy = spec['center']
+        half_w = spec['width'] * 0.5
+        half_h = spec['height'] * 0.5
+        radius = spec['radius']
+        angle = spec['angle']
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        point = lambda x, y: adsk.core.Point3D.create(
+            cx + x * cos_a - y * sin_a, cy + x * sin_a + y * cos_a, 0
+        )
+        lines = sketch.sketchCurves.sketchLines
+        arcs = sketch.sketchCurves.sketchArcs
+        # Counter-clockwise: four edges with a quarter-circle fillet at each
+        # corner. Endpoints are computed identically on both sides of every
+        # joint, so the loop closes exactly.
+        lines.addByTwoPoints(point(half_w, -half_h + radius), point(half_w, half_h - radius))
+        arcs.addByCenterStartSweep(
+            point(half_w - radius, half_h - radius), point(half_w, half_h - radius), math.pi * 0.5
+        )
+        lines.addByTwoPoints(point(half_w - radius, half_h), point(-half_w + radius, half_h))
+        arcs.addByCenterStartSweep(
+            point(-half_w + radius, half_h - radius), point(-half_w + radius, half_h), math.pi * 0.5
+        )
+        lines.addByTwoPoints(point(-half_w, half_h - radius), point(-half_w, -half_h + radius))
+        arcs.addByCenterStartSweep(
+            point(-half_w + radius, -half_h + radius), point(-half_w, -half_h + radius), math.pi * 0.5
+        )
+        lines.addByTwoPoints(point(-half_w + radius, -half_h), point(half_w - radius, -half_h))
+        arcs.addByCenterStartSweep(
+            point(half_w - radius, -half_h + radius), point(half_w - radius, -half_h), math.pi * 0.5
+        )
+
     def _draw_spec(self, sketch, spec):
         if spec['type'] == 'circle':
             sketch.sketchCurves.sketchCircles.addByCenterRadius(
@@ -213,6 +276,10 @@ class PatternLibraryModifier(PatternEngineModifier):
             )
         elif spec['type'] == 'slot':
             self._draw_slot(sketch, spec)
+        elif spec['type'] == 'teardrop':
+            self._draw_teardrop(sketch, spec)
+        elif spec['type'] == 'rounded_rect':
+            self._draw_rounded_rect(sketch, spec)
         else:
             self._draw_polygon(sketch, spec['points'])
 
@@ -224,6 +291,21 @@ class PatternLibraryModifier(PatternEngineModifier):
             center = spec['center']
             return sample_slot(
                 center[0], center[1], spec['length'], spec['width'], spec['angle']
+            )
+        if spec['type'] == 'teardrop':
+            center = spec['center']
+            return sample_teardrop(
+                center[0], center[1], spec['radius'], spec['length'], spec['angle']
+            )
+        if spec['type'] == 'rounded_rect':
+            center = spec['center']
+            return sample_rounded_rect(
+                center[0],
+                center[1],
+                spec['width'],
+                spec['height'],
+                spec['radius'],
+                spec['angle'],
             )
         return spec['points']
 

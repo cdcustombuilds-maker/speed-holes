@@ -9,13 +9,18 @@ derived from the registry.
 from modifiers.presets.descriptor import InputDef, Preset  # noqa: F401
 from modifiers.presets._shared import SHARED_INPUT_DEFS, Frame  # noqa: F401
 from modifiers.presets import (
+    chevron,
+    cross_grid,
     diamond,
     gradient,
+    hex_grid,
     honeycomb,
     radial_spokes,
     round_holes,
+    rounded_rect,
     slots,
     square,
+    teardrop,
     triangle,
 )
 
@@ -32,6 +37,11 @@ PRESETS = (
     triangle.PRESET,
     radial_spokes.PRESET,
     gradient.PRESET,
+    teardrop.PRESET,
+    hex_grid.PRESET,
+    rounded_rect.PRESET,
+    cross_grid.PRESET,
+    chevron.PRESET,
 )
 
 REGISTRY = {preset.name: preset for preset in PRESETS}

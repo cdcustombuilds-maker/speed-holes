@@ -11,7 +11,12 @@ if str(ROOT) not in sys.path:
 
 from modifiers import presets  # noqa: E402
 from modifiers.presets import Frame  # noqa: E402
-from modifiers.presets._shared import sample_circle, sample_slot  # noqa: E402
+from modifiers.presets._shared import (  # noqa: E402
+    sample_circle,
+    sample_rounded_rect,
+    sample_slot,
+    sample_teardrop,
+)
 
 
 BOUNDS = (-10.0, -10.0, 10.0, 10.0)
@@ -46,6 +51,15 @@ DEFAULT_PARAMS = {
     'gradient_reverse': False,
     'gradient_layout': 'Square grid',
     'gradient_spacing': 'Fixed centres',
+    'teardrop_length': 3.5,
+    'hex_width': 2.0,
+    'rect_width': 2.6,
+    'rect_height': 1.6,
+    'corner_radius': 0.4,
+    'rect_stagger': False,
+    'cross_size': 2.6,
+    'cross_arm_width': 0.9,
+    'chevron_angle': math.radians(30.0),
 }
 
 
@@ -69,6 +83,15 @@ def spec_sample_points(spec):
     if spec['type'] == 'slot':
         return sample_slot(
             spec['center'][0], spec['center'][1], spec['length'], spec['width'], spec['angle']
+        )
+    if spec['type'] == 'teardrop':
+        return sample_teardrop(
+            spec['center'][0], spec['center'][1], spec['radius'], spec['length'], spec['angle']
+        )
+    if spec['type'] == 'rounded_rect':
+        return sample_rounded_rect(
+            spec['center'][0], spec['center'][1], spec['width'], spec['height'],
+            spec['radius'], spec['angle'],
         )
     return spec['points']
 
@@ -135,6 +158,83 @@ class HoneycombEquivalenceTests(unittest.TestCase):
         expected = (radius * math.cos(math.pi / 6.0), radius * math.sin(math.pi / 6.0))
         self.assertAlmostEqual(first[0], expected[0], places=9)
         self.assertAlmostEqual(first[1], expected[1], places=9)
+
+
+class NewPresetTests(unittest.TestCase):
+    def test_teardrop_tangency_and_extent(self):
+        specs = run_preset('Teardrop Holes')
+        spec = next(
+            s for s in specs
+            if abs(s['center'][0]) < 1.0e-9 and abs(s['center'][1]) < 1.0e-9
+        )
+        self.assertEqual(spec['type'], 'teardrop')
+        radius = DEFAULT_PARAMS['hole_diameter'] * 0.5
+        length = DEFAULT_PARAMS['teardrop_length']
+        apex_distance = length - radius
+        phi = math.acos(radius / apex_distance)
+        # Tangent point T and apex P: CT must be perpendicular to TP.
+        tx = radius * math.cos(phi)
+        ty = radius * math.sin(phi)
+        px, py = apex_distance, 0.0
+        dot = tx * (px - tx) + ty * (py - ty)
+        self.assertAlmostEqual(dot, 0.0, places=9)
+        # Total extent along the axis equals the requested length.
+        points = spec_sample_points(spec)
+        xs = [p[0] for p in points]
+        self.assertAlmostEqual(max(xs) - min(xs), length, places=6)
+
+    def test_teardrop_requires_length_beyond_diameter(self):
+        preset = presets.REGISTRY['Teardrop Holes']
+        params = dict(DEFAULT_PARAMS)
+        params['teardrop_length'] = params['hole_diameter']
+        with self.assertRaises(ValueError):
+            preset.validate(params)
+
+    def test_rounded_rect_degenerates_to_reusable_specs(self):
+        zero_radius = run_preset('Rounded Rectangle Grid', {'corner_radius': 0.0})
+        self.assertTrue(all(spec['type'] == 'polygon' for spec in zero_radius))
+        capsule = run_preset('Rounded Rectangle Grid', {'corner_radius': 0.8})
+        self.assertTrue(all(spec['type'] == 'slot' for spec in capsule))
+        circle = run_preset(
+            'Rounded Rectangle Grid',
+            {'rect_width': 2.0, 'rect_height': 2.0, 'corner_radius': 1.0},
+        )
+        self.assertTrue(all(spec['type'] == 'circle' for spec in circle))
+        rounded = run_preset('Rounded Rectangle Grid')
+        self.assertTrue(all(spec['type'] == 'rounded_rect' for spec in rounded))
+
+    def test_rounded_rect_brick_stagger_offsets_alternate_rows(self):
+        specs = run_preset('Rounded Rectangle Grid', {'rect_stagger': True})
+        cell = DEFAULT_PARAMS['cell_size']
+        row_zero = sorted(s['center'][0] for s in specs if abs(s['center'][1]) < 1.0e-6)
+        row_one = sorted(s['center'][0] for s in specs if abs(s['center'][1] - cell) < 1.0e-6)
+        self.assertIn(0.0, [round(x, 6) for x in row_zero])
+        self.assertIn(round(cell * 0.5, 6), [round(x, 6) for x in row_one])
+
+    def test_cross_polygon_has_twelve_vertices(self):
+        specs = run_preset('Cross Grid')
+        for spec in specs:
+            self.assertEqual(spec['type'], 'polygon')
+            self.assertEqual(len(spec['points']), 12)
+
+    def test_chevron_rows_alternate_angles(self):
+        specs = run_preset('Chevron Slots')
+        chevron = DEFAULT_PARAMS['chevron_angle']
+        angles = {round(spec['angle'], 9) for spec in specs}
+        self.assertEqual(
+            angles, {round(chevron, 9), round(-chevron, 9)}
+        )
+
+    def test_hexagon_across_flats_matches_input(self):
+        specs = run_preset('Hexagon Hole Grid')
+        spec = specs[0]
+        points = spec['points']
+        # Across-flats distance = distance between opposite edge midpoints.
+        mid = lambda a, b: ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
+        m1 = mid(points[0], points[1])
+        m2 = mid(points[3], points[4])
+        distance = math.hypot(m1[0] - m2[0], m1[1] - m2[1])
+        self.assertAlmostEqual(distance, DEFAULT_PARAMS['hex_width'], places=9)
 
 
 class RadialAndGradientTests(unittest.TestCase):

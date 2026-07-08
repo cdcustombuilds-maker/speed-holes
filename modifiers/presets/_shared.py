@@ -90,6 +90,67 @@ def sample_slot(cx, cy, length, width, angle):
     return points
 
 
+def sample_teardrop(cx, cy, radius, length, angle, arc_points=24):
+    """Outline of a teardrop: circle of ``radius`` with tangent lines meeting
+    at an apex so the total extent along ``angle`` equals ``length``."""
+    apex_distance = length - radius
+    if apex_distance <= radius:
+        return sample_circle(cx, cy, radius, arc_points)
+    phi = math.acos(radius / apex_distance)
+    sweep = 2.0 * math.pi - 2.0 * phi
+    points = []
+    start = angle + phi
+    for index in range(arc_points + 1):
+        theta = start + sweep * index / arc_points
+        points.append((cx + radius * math.cos(theta), cy + radius * math.sin(theta)))
+    apex = (cx + apex_distance * math.cos(angle), cy + apex_distance * math.sin(angle))
+    tangent_minus = points[-1]
+    tangent_plus = points[0]
+    for fraction in (0.25, 0.5, 0.75):
+        points.append((
+            tangent_minus[0] + (apex[0] - tangent_minus[0]) * fraction,
+            tangent_minus[1] + (apex[1] - tangent_minus[1]) * fraction,
+        ))
+    points.append(apex)
+    for fraction in (0.25, 0.5, 0.75):
+        points.append((
+            apex[0] + (tangent_plus[0] - apex[0]) * fraction,
+            apex[1] + (tangent_plus[1] - apex[1]) * fraction,
+        ))
+    return points
+
+
+def sample_rounded_rect(cx, cy, width, height, radius, angle, corner_points=6):
+    """Outline of a rectangle with filleted corners, rotated about its centre."""
+    half_w, half_h = width * 0.5, height * 0.5
+    r = max(0.0, min(radius, half_w, half_h))
+    local = []
+    if r <= 1.0e-9:
+        local = [(half_w, half_h), (-half_w, half_h), (-half_w, -half_h), (half_w, -half_h)]
+    else:
+        corners = (
+            ((half_w - r, half_h - r), 0.0),
+            ((-half_w + r, half_h - r), math.pi * 0.5),
+            ((-half_w + r, -half_h + r), math.pi),
+            ((half_w - r, -half_h + r), math.pi * 1.5),
+        )
+        for (offset_x, offset_y), start in corners:
+            for index in range(corner_points + 1):
+                theta = start + (math.pi * 0.5) * index / corner_points
+                local.append((offset_x + r * math.cos(theta), offset_y + r * math.sin(theta)))
+    return [rotate_point(cx + x, cy + y, cx, cy, angle) for x, y in local]
+
+
+def cross_points(cx, cy, size, arm_width, angle):
+    """Vertices of a plus/cross opening, counter-clockwise."""
+    s, w = size * 0.5, arm_width * 0.5
+    local = [
+        (w, w), (w, s), (-w, s), (-w, w), (-s, w), (-s, -w),
+        (-w, -w), (-w, -s), (w, -s), (w, -w), (s, -w), (s, w),
+    ]
+    return [rotate_point(cx + x, cy + y, cx, cy, angle) for x, y in local]
+
+
 def grid_centers(bounds, origin_x, origin_y, angle, pitch_x, pitch_y, stagger):
     """Yield rotated grid centres covering bounds, as ((x, y), row, column)."""
     local = rotated_grid_extents(bounds, -angle, origin_x, origin_y)
