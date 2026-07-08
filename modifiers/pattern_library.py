@@ -31,12 +31,13 @@ class PatternLibraryModifier(PatternEngineModifier):
     name = names[0]
     tool_input_ids = TOOL_INPUT_IDS
 
-    def create_inputs(self, command_inputs):
-        super().create_inputs(command_inputs)
+    def create_inputs(self, command_inputs, groups=None):
+        super().create_inputs(command_inputs, groups)
         shared_ids = {definition.id for definition in SHARED_INPUT_DEFS}
         for definition in ALL_INPUT_DEFS:
             if definition.id not in shared_ids:
-                create_input_from_def(command_inputs, definition)
+                target = (groups or {}).get(definition.group, command_inputs)
+                create_input_from_def(target, definition)
 
     def read_inputs(self, command_inputs):
         modifier = command_inputs.itemById('modifier').selectedItem

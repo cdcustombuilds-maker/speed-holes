@@ -85,8 +85,15 @@ class PatternEngineModifier(BaseModifier):
     maximum_holes = 1500
     preview_hole_limit = 500
 
-    def create_inputs(self, command_inputs):
-        origin = command_inputs.addSelectionInput(
+    def create_inputs(self, command_inputs, groups=None):
+        """Create shared inputs; ``groups`` maps InputDef.group ids to the
+        CommandInputs collection (e.g. a GroupCommandInput's children) each
+        input should be created in. Without groups everything goes flat."""
+        def target(group_id):
+            return (groups or {}).get(group_id, command_inputs)
+
+        placement = target('placement')
+        origin = placement.addSelectionInput(
             'pattern_origin',
             'Pattern origin (optional)',
             'Select a vertex, sketch point, or construction point',
@@ -96,7 +103,7 @@ class PatternEngineModifier(BaseModifier):
         origin.addSelectionFilter('ConstructionPoints')
         origin.setSelectionLimits(0, 1)
 
-        alignment = command_inputs.addSelectionInput(
+        alignment = placement.addSelectionInput(
             'alignment_edge',
             'Alignment edge (optional)',
             'Select a straight edge to define the zero-degree direction',
@@ -105,11 +112,7 @@ class PatternEngineModifier(BaseModifier):
         alignment.setSelectionLimits(0, 1)
 
         for definition in SHARED_INPUT_DEFS:
-            create_input_from_def(command_inputs, definition)
-
-        command_inputs.addBoolValueInput(
-            'preview', 'Auto pattern preview', True, '', False
-        )
+            create_input_from_def(target(definition.group), definition)
 
     def validate_shared(self, context, params, allow_web_ge_cell=False):
         validate_shared_params(params, allow_web_ge_cell, context)

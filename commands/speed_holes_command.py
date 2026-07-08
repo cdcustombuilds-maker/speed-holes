@@ -88,7 +88,21 @@ def _selected_tool_html():
 
 
 def _input(inputs, input_id):
-    return inputs.itemById(input_id)
+    item = inputs.itemById(input_id)
+    if item:
+        return item
+    # Defensive fallback: search group children in case this Fusion build's
+    # itemById does not recurse into GroupCommandInput children.
+    try:
+        for index in range(inputs.count):
+            group = adsk.core.GroupCommandInput.cast(inputs.item(index))
+            if group:
+                nested = _input(group.children, input_id)
+                if nested:
+                    return nested
+    except Exception:
+        pass
+    return None
 
 
 def _pump_ui():
@@ -869,18 +883,15 @@ def _select_modifier(inputs, name):
 def _set_tool_editor_focus(inputs, focused):
     if focused:
         _capture_selection_inputs(inputs)
-    hidden_when_focused = (
-        'body', 'face', 'additional_bodies', 'pattern_origin',
-        'alignment_edge', 'cut_extent_face', 'origin_offset_x', 'origin_offset_y',
-        'edge_margin', 'internal_borders', 'internal_border_margin',
-        'allow_partial_cuts',
-        'fill_small_holes', 'borderless', 'cut_depth', 'preview',
-        'update_pattern_preview', 'preview_status', 'edit_note',
-    )
-    for input_id in hidden_when_focused:
-        item = _input(inputs, input_id)
-        if item:
-            item.isVisible = not focused
+    # The focused editor keeps only the Cutting Tool group on screen. Child
+    # isVisible flags survive hiding a group, so per-preset relevance state
+    # is intact when the other groups come back.
+    for group_id in _GROUP_IDS:
+        if group_id == 'group_tool':
+            continue
+        group = _input(inputs, group_id)
+        if group:
+            group.isVisible = not focused
     _input(inputs, 'modifier').isVisible = False
     browser = _input(inputs, 'tool_preview')
     if browser:
@@ -936,9 +947,41 @@ def _native_target(entity, design):
     }
 
 
+_GROUP_IDS = (
+    'group_selection',
+    'group_tool',
+    'group_placement',
+    'group_borders',
+    'group_output',
+)
+
+
+def _add_group(inputs, group_id, title):
+    group = inputs.addGroupCommandInput(group_id, title)
+    group.isExpanded = True
+    try:
+        group.isEnabledCheckBoxDisplayed = False
+    except Exception:
+        pass
+    return group
+
+
 def _add_command_inputs(command, settings=None, editing=False):
     inputs = command.commandInputs
-    body = inputs.addSelectionInput('body', 'Body', 'Select a solid body')
+    selection_group = _add_group(inputs, 'group_selection', 'Selection')
+    tool_group = _add_group(inputs, 'group_tool', 'Cutting Tool')
+    placement_group = _add_group(inputs, 'group_placement', 'Placement')
+    borders_group = _add_group(inputs, 'group_borders', 'Borders & Partial Cuts')
+    output_group = _add_group(inputs, 'group_output', 'Cut Depth & Preview')
+    groups = {
+        'selection': selection_group.children,
+        'tool': tool_group.children,
+        'placement': placement_group.children,
+        'border': borders_group.children,
+        'output': output_group.children,
+    }
+
+    body = groups['selection'].addSelectionInput('body', 'Body', 'Select a solid body')
     body.addSelectionFilter('SolidBodies')
     body.setSelectionLimits(1, 1)
     body.tooltip = 'Blue overlay: the body that will be cut.'
@@ -946,7 +989,7 @@ def _add_command_inputs(command, settings=None, editing=False):
         'Select the main solid body. Additional bodies use the same blue overlay.'
     )
 
-    face = inputs.addSelectionInput(
+    face = groups['selection'].addSelectionInput(
         'face',
         'Pattern face',
         'Select a planar face on the body',
@@ -958,7 +1001,7 @@ def _add_command_inputs(command, settings=None, editing=False):
         'This face defines the sketch plane and normal direction for the pattern.'
     )
 
-    additional = inputs.addSelectionInput(
+    additional = groups['selection'].addSelectionInput(
         'additional_bodies',
         'Additional bodies',
         'Only explicitly selected bodies are modified',
@@ -967,16 +1010,7 @@ def _add_command_inputs(command, settings=None, editing=False):
     additional.setSelectionLimits(0, 0)
     additional.tooltip = 'Blue overlay: extra participant bodies for the same cut.'
 
-    cut_extent_face = inputs.addSelectionInput(
-        'cut_extent_face',
-        'Cut extent face',
-        'Select the face where the cut should stop',
-    )
-    cut_extent_face.addSelectionFilter('PlanarFaces')
-    cut_extent_face.setSelectionLimits(0, 1)
-    cut_extent_face.tooltip = 'Red overlay: the face where To selected face cuts stop.'
-
-    modifier_input = inputs.addDropDownCommandInput(
+    modifier_input = groups['tool'].addDropDownCommandInput(
         'modifier', 'Modifier', adsk.core.DropDownStyles.TextListDropDownStyle
     )
     selected_modifier = (settings or {}).get('modifier_name', _modifier.name)
@@ -987,43 +1021,55 @@ def _add_command_inputs(command, settings=None, editing=False):
             modifier_name, modifier_name == selected_modifier, ''
         )
     modifier_input.isVisible = False
-    # Place the clickable tool card directly under the preset selector. The HTML
-    # sends a ready event after the remaining inputs have been created.
-    inputs.addBrowserCommandInput(
+    # Place the clickable tool card at the top of the Cutting Tool group. The
+    # HTML sends a ready event after the remaining inputs have been created.
+    groups['tool'].addBrowserCommandInput(
         'tool_preview', '', _tool_editor_html(), 216, 176
     )
-    _modifier.create_inputs(inputs)
-    selected_tool = inputs.addBrowserCommandInput(
-        'tool_selected_preview', '', _selected_tool_html(), 216, 104
+
+    _modifier.create_inputs(inputs, groups)
+
+    cut_extent_face = groups['output'].addSelectionInput(
+        'cut_extent_face',
+        'Cut extent face',
+        'Select the face where the cut should stop',
     )
-    selected_tool.isVisible = False
+    cut_extent_face.addSelectionFilter('PlanarFaces')
+    cut_extent_face.setSelectionLimits(0, 1)
+    cut_extent_face.tooltip = 'Red overlay: the face where To selected face cuts stop.'
 
-    if settings:
-        _apply_settings_to_inputs(inputs, settings)
-
-    update_button = inputs.addBoolValueInput(
+    groups['output'].addBoolValueInput('preview', 'Auto pattern preview', True, '', False)
+    update_button = groups['output'].addBoolValueInput(
         'update_pattern_preview', '', False, '', False
     )
     update_button.text = 'Update Pattern Preview'
-    inputs.addTextBoxCommandInput(
+    groups['output'].addTextBoxCommandInput(
         'preview_status',
         '',
         _PREVIEW_STATUS_READY,
         1,
         True,
     )
-    close_editor = inputs.addBoolValueInput('close_tool_editor', '', False, '', False)
+
+    selected_tool = groups['tool'].addBrowserCommandInput(
+        'tool_selected_preview', '', _selected_tool_html(), 216, 104
+    )
+    selected_tool.isVisible = False
+    close_editor = groups['tool'].addBoolValueInput('close_tool_editor', '', False, '', False)
     close_editor.text = 'Done'
     close_editor.isVisible = False
-    _update_tool_input_visibility(inputs, False)
 
+    if settings:
+        _apply_settings_to_inputs(inputs, settings)
+
+    _update_tool_input_visibility(inputs, False)
     _sync_border_inputs(inputs)
     if editing:
         preview = _input(inputs, 'preview')
         preview.value = False
         preview.isVisible = False
         update_button.isVisible = False
-        inputs.addTextBoxCommandInput(
+        groups['output'].addTextBoxCommandInput(
             'edit_note',
             '',
             'The existing cut is rebuilt when you click OK.',

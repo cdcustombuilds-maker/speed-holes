@@ -9,8 +9,12 @@ class BaseModifier(ABC):
     name = 'Base Modifier'
 
     @abstractmethod
-    def create_inputs(self, command_inputs):
-        """Add modifier-specific command inputs."""
+    def create_inputs(self, command_inputs, groups=None):
+        """Add modifier-specific command inputs.
+
+        ``groups`` optionally maps InputDef.group ids to the CommandInputs
+        collection (usually a GroupCommandInput's children) to create into.
+        """
 
     @abstractmethod
     def read_inputs(self, command_inputs):
