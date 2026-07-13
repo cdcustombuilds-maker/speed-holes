@@ -883,26 +883,45 @@ def _select_modifier(inputs, name):
 def _set_tool_editor_focus(inputs, focused):
     if focused:
         _capture_selection_inputs(inputs)
-    # The focused editor keeps only the Cutting Tool group on screen. Child
-    # isVisible flags survive hiding a group, so per-preset relevance state
-    # is intact when the other groups come back.
+    # The exit path first: Done must be available even if a later step fails.
+    close_editor = _input(inputs, 'close_tool_editor')
+    if close_editor:
+        close_editor.isVisible = focused
+    selected_browser = _input(inputs, 'tool_selected_preview')
+    if selected_browser:
+        selected_browser.isVisible = focused
+    # While the editor is focused, OK must not commit the cut; Done is the
+    # only way forward.
+    try:
+        inputs.command.isOKButtonVisible = not focused
+    except Exception:
+        pass
+    # The focused editor keeps only the tool card cluster and the Cutting
+    # Tool group on screen. Child isVisible flags survive hiding a group, so
+    # per-preset relevance state is intact when the other groups come back.
     for group_id in _GROUP_IDS:
         if group_id == 'group_tool':
             continue
         group = _input(inputs, group_id)
         if group:
             group.isVisible = not focused
-    _input(inputs, 'modifier').isVisible = False
-    browser = _input(inputs, 'tool_preview')
-    if browser:
-        browser.height = 420 if focused else 176
-    selected_browser = _input(inputs, 'tool_selected_preview')
-    if selected_browser:
-        selected_browser.isVisible = focused
-    _input(inputs, 'close_tool_editor').isVisible = focused
+    modifier = _input(inputs, 'modifier')
+    if modifier:
+        modifier.isVisible = False
+    try:
+        browser = _input(inputs, 'tool_preview')
+        if browser:
+            browser.height = 420 if focused else 176
+    except Exception:
+        adsk.core.Application.get().log(
+            'Speed Holes could not resize the tool card:\n{}'.format(traceback.format_exc())
+        )
     if focused:
         _update_tool_input_visibility(inputs, True)
         _clear_selection_graphics()
+        # Re-send the gallery in case the ready-time payload was lost (the
+        # browser may reload when the card is resized).
+        _send_gallery(inputs)
     else:
         _update_tool_input_visibility(inputs, False)
         _sync_border_inputs(inputs)
@@ -969,17 +988,7 @@ def _add_group(inputs, group_id, title):
 def _add_command_inputs(command, settings=None, editing=False):
     inputs = command.commandInputs
     selection_group = _add_group(inputs, 'group_selection', 'Selection')
-    tool_group = _add_group(inputs, 'group_tool', 'Cutting Tool')
-    placement_group = _add_group(inputs, 'group_placement', 'Placement')
-    borders_group = _add_group(inputs, 'group_borders', 'Borders & Partial Cuts')
-    output_group = _add_group(inputs, 'group_output', 'Cut Depth & Preview')
-    groups = {
-        'selection': selection_group.children,
-        'tool': tool_group.children,
-        'placement': placement_group.children,
-        'border': borders_group.children,
-        'output': output_group.children,
-    }
+    groups = {'selection': selection_group.children}
 
     body = groups['selection'].addSelectionInput('body', 'Body', 'Select a solid body')
     body.addSelectionFilter('SolidBodies')
@@ -1010,7 +1019,10 @@ def _add_command_inputs(command, settings=None, editing=False):
     additional.setSelectionLimits(0, 0)
     additional.tooltip = 'Blue overlay: extra participant bodies for the same cut.'
 
-    modifier_input = groups['tool'].addDropDownCommandInput(
+    # The tool card cluster lives at dialog root, NOT inside a group: browser
+    # inputs and their height changes are only proven to behave at root level,
+    # and the Done button must never depend on group-child visibility.
+    modifier_input = inputs.addDropDownCommandInput(
         'modifier', 'Modifier', adsk.core.DropDownStyles.TextListDropDownStyle
     )
     selected_modifier = (settings or {}).get('modifier_name', _modifier.name)
@@ -1021,11 +1033,28 @@ def _add_command_inputs(command, settings=None, editing=False):
             modifier_name, modifier_name == selected_modifier, ''
         )
     modifier_input.isVisible = False
-    # Place the clickable tool card at the top of the Cutting Tool group. The
-    # HTML sends a ready event after the remaining inputs have been created.
-    groups['tool'].addBrowserCommandInput(
+    # The HTML sends a ready event once loaded; data is (re)sent on it.
+    inputs.addBrowserCommandInput(
         'tool_preview', '', _tool_editor_html(), 216, 176
     )
+    selected_tool = inputs.addBrowserCommandInput(
+        'tool_selected_preview', '', _selected_tool_html(), 216, 104
+    )
+    selected_tool.isVisible = False
+    close_editor = inputs.addBoolValueInput('close_tool_editor', '', False, '', False)
+    close_editor.text = 'Done'
+    close_editor.isVisible = False
+
+    tool_group = _add_group(inputs, 'group_tool', 'Cutting Tool')
+    placement_group = _add_group(inputs, 'group_placement', 'Placement')
+    borders_group = _add_group(inputs, 'group_borders', 'Borders & Partial Cuts')
+    output_group = _add_group(inputs, 'group_output', 'Cut Depth & Preview')
+    groups.update({
+        'tool': tool_group.children,
+        'placement': placement_group.children,
+        'border': borders_group.children,
+        'output': output_group.children,
+    })
 
     _modifier.create_inputs(inputs, groups)
 
@@ -1050,14 +1079,6 @@ def _add_command_inputs(command, settings=None, editing=False):
         1,
         True,
     )
-
-    selected_tool = groups['tool'].addBrowserCommandInput(
-        'tool_selected_preview', '', _selected_tool_html(), 216, 104
-    )
-    selected_tool.isVisible = False
-    close_editor = groups['tool'].addBoolValueInput('close_tool_editor', '', False, '', False)
-    close_editor.text = 'Done'
-    close_editor.isVisible = False
 
     if settings:
         _apply_settings_to_inputs(inputs, settings)
@@ -1259,12 +1280,20 @@ class ToolCardHTMLHandler(adsk.core.HTMLEventHandler):
         try:
             if args.action == 'openToolEditor':
                 _set_tool_editor_focus(self.inputs, True)
+            elif args.action == 'closeToolEditor':
+                _set_tool_editor_focus(self.inputs, False)
             elif args.action == 'selectModifier':
                 data = json.loads(args.data or '{}')
                 _select_modifier(self.inputs, data.get('name', ''))
             elif args.action == 'ready':
                 _send_gallery(self.inputs)
                 _send_tool_scene(self.inputs)
+            elif args.action == 'logError':
+                # The card pages report their JavaScript errors here so they
+                # show up in Fusion's Text Commands log instead of vanishing.
+                adsk.core.Application.get().log(
+                    'Speed Holes tool-card page error: {}'.format(args.data)
+                )
             args.returnData = 'OK'
         except Exception:
             adsk.core.Application.get().log(

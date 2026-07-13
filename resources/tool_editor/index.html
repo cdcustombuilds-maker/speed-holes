@@ -25,9 +25,16 @@
     }
     .label.invalid { color: #ff9d99; }
     .hint { float: right; color: #f09a50; }
+    #back {
+      display: none; width: 100%; margin: 0 0 6px; padding: 7px 8px;
+      border: 1px solid #f2a33a; border-radius: 6px; cursor: pointer;
+      background: rgba(242,163,58,.14); color: #f2a33a; font-size: 12px;
+      font-weight: 700; text-align: center;
+    }
+    #back:hover { background: rgba(242,163,58,.28); }
     #gallery {
       display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding-right: 4px;
-      max-height: 420px; overflow-y: auto;
+      max-height: 380px; overflow-y: auto;
     }
     .cat {
       grid-column: 1 / -1; color: #9aa4b1; font-size: 10px; font-weight: 700;
@@ -53,6 +60,7 @@
     <svg id="card" viewBox="0 0 320 176" preserveAspectRatio="xMidYMid meet"></svg>
     <div id="cardLabel" class="label"><span id="name">Cutting Tool</span><span class="hint" id="hint">Click to edit</span></div>
   </button>
+  <button id="back" title="Return to the pattern settings">&#9664; Done &mdash; back to pattern settings</button>
   <div id="gallery"></div>
   <script>
     // Scene renderer — keep in sync with resources/tool_selected/index.html.
@@ -157,11 +165,20 @@
       });
     }
 
-    const send = (action, data) => window.adsk.fusionSendData(action, JSON.stringify(data || {}));
+    const send = (action, data) => {
+      try { window.adsk.fusionSendData(action, JSON.stringify(data || {})); } catch (e) {}
+    };
+    const reportError = (error) => {
+      send('logError', { message: String((error && error.stack) || error) });
+    };
+    window.onerror = (message, source, line) => {
+      send('logError', { message: message + ' @ line ' + line });
+    };
     const CATEGORY_ORDER = ['Grids', 'Slots', 'Meshes', 'Radial', 'Gradient'];
     let selectedName = '';
     let galleryItems = [];
     document.getElementById('tool').addEventListener('click', () => send('openToolEditor'));
+    document.getElementById('back').addEventListener('click', () => send('closeToolEditor'));
     const shortName = (name) => name.replace(' Pattern', '').replace(' Holes', '').replace(' Grid', '');
     const setActiveThumb = () => {
       document.querySelectorAll('.thumb').forEach((thumb) => {
@@ -214,8 +231,10 @@
             document.getElementById('name').textContent =
               invalid && value.scene.message ? value.scene.message : value.name;
             document.getElementById('hint').style.display = invalid ? 'none' : 'inline';
-            document.getElementById('tool').style.display = value.mode === 'editor' ? 'none' : 'block';
-            document.getElementById('gallery').style.display = value.mode === 'editor' ? 'grid' : 'none';
+            const editor = value.mode === 'editor';
+            document.getElementById('tool').style.display = editor ? 'none' : 'block';
+            document.getElementById('back').style.display = editor ? 'block' : 'none';
+            document.getElementById('gallery').style.display = editor ? 'grid' : 'none';
             setActiveThumb();
           } else if (action === 'updateGallery') {
             const value = JSON.parse(data);
@@ -224,7 +243,8 @@
             renderGallery();
           }
         } catch (error) {
-          // Never propagate into Fusion's event bridge.
+          // Report instead of vanishing; Fusion logs it to Text Commands.
+          reportError(error);
         }
         return 'OK';
       }

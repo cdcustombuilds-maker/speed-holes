@@ -128,6 +128,17 @@
       });
     }
 
+    const reportError = (error) => {
+      try {
+        window.adsk.fusionSendData(
+          'logError',
+          JSON.stringify({ message: String((error && error.stack) || error) })
+        );
+      } catch (e) {}
+    };
+    window.onerror = (message, source, line) => {
+      reportError(message + ' @ line ' + line);
+    };
     window.fusionJavaScriptHandler = {
       handle: function (action, data) {
         try {
@@ -140,7 +151,8 @@
               invalid && value.scene.message ? value.scene.message : value.name;
           }
         } catch (error) {
-          // Never propagate into Fusion's event bridge.
+          // Report instead of vanishing; Fusion logs it to Text Commands.
+          reportError(error);
         }
         return 'OK';
       }
