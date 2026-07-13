@@ -6,7 +6,7 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: transparent; font-family: Arial, sans-serif; }
     #selected {
-      width: 100%; height: 104px; overflow: hidden; position: relative;
+      width: 100%; height: 116px; overflow: hidden; position: relative;
       color: #f2f3f5; background: #20242a; border: 1px solid #f2a33a;
       border-radius: 8px;
     }
@@ -22,7 +22,7 @@
 </head>
 <body>
   <div id="selected">
-    <svg id="card" viewBox="0 0 320 104" preserveAspectRatio="xMidYMid meet"></svg>
+    <svg id="card" viewBox="0 0 320 116" preserveAspectRatio="xMidYMid meet"></svg>
     <div id="cardLabel" class="label"><span id="name">Cutting Tool</span><span class="hint">Selected</span></div>
   </div>
   <script>
@@ -144,7 +144,7 @@
         try {
           if (action === 'updateTool') {
             const value = JSON.parse(data);
-            renderScene(document.getElementById('card'), value.scene, 320, 104);
+            renderScene(document.getElementById('card'), value.scene, 320, 116);
             const invalid = value.scene && value.scene.valid === false;
             document.getElementById('cardLabel').classList.toggle('invalid', invalid);
             document.getElementById('name').textContent =
@@ -157,6 +157,11 @@
         return 'OK';
       }
     };
+    window.addEventListener('load', () => {
+      // Ask Python for the current scene; the page may (re)load after the
+      // banner is shown, missing earlier updateTool payloads.
+      try { window.adsk.fusionSendData('selectedReady', '{}'); } catch (e) {}
+    });
   </script>
 </body>
 </html>

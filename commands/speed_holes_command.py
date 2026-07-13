@@ -1033,14 +1033,16 @@ def _add_command_inputs(command, settings=None, editing=False):
             modifier_name, modifier_name == selected_modifier, ''
         )
     modifier_input.isVisible = False
-    # The HTML sends a ready event once loaded; data is (re)sent on it.
+    # The live selected-tool banner sits ABOVE the gallery browser in editor
+    # mode; both pages send a ready event once loaded and data is (re)sent
+    # on it.
+    selected_tool = inputs.addBrowserCommandInput(
+        'tool_selected_preview', '', _selected_tool_html(), 216, 120
+    )
+    selected_tool.isVisible = False
     inputs.addBrowserCommandInput(
         'tool_preview', '', _tool_editor_html(), 216, 176
     )
-    selected_tool = inputs.addBrowserCommandInput(
-        'tool_selected_preview', '', _selected_tool_html(), 216, 104
-    )
-    selected_tool.isVisible = False
     close_editor = inputs.addBoolValueInput('close_tool_editor', '', False, '', False)
     close_editor.text = 'Done'
     close_editor.isVisible = False
@@ -1287,6 +1289,9 @@ class ToolCardHTMLHandler(adsk.core.HTMLEventHandler):
                 _select_modifier(self.inputs, data.get('name', ''))
             elif args.action == 'ready':
                 _send_gallery(self.inputs)
+                _send_tool_scene(self.inputs)
+            elif args.action == 'selectedReady':
+                # The banner page (re)loaded; give it the current scene.
                 _send_tool_scene(self.inputs)
             elif args.action == 'logError':
                 # The card pages report their JavaScript errors here so they

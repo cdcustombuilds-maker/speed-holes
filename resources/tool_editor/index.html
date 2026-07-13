@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <style>
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body { margin: 0; background: transparent; font-family: Arial, sans-serif; }
     button { font-family: inherit; }
     #tool {
@@ -26,29 +27,33 @@
     .label.invalid { color: #ff9d99; }
     .hint { float: right; color: #f09a50; }
     #back {
-      display: none; width: 100%; margin: 0 0 6px; padding: 7px 8px;
+      display: none; width: 100%; margin: 0 0 6px; padding: 8px;
       border: 1px solid #f2a33a; border-radius: 6px; cursor: pointer;
       background: rgba(242,163,58,.14); color: #f2a33a; font-size: 12px;
       font-weight: 700; text-align: center;
     }
     #back:hover { background: rgba(242,163,58,.28); }
     #gallery {
-      display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding-right: 4px;
-      max-height: 380px; overflow-y: auto;
+      display: none; grid-template-columns: 1fr; gap: 7px; padding-right: 5px;
+      height: calc(100vh - 44px); overflow-y: auto;
     }
+    #gallery::-webkit-scrollbar { width: 8px; }
+    #gallery::-webkit-scrollbar-thumb { background: #555d68; border-radius: 4px; }
+    #gallery::-webkit-scrollbar-thumb:hover { background: #6a7482; }
+    #gallery::-webkit-scrollbar-track { background: rgba(20,23,27,.35); border-radius: 4px; }
     .cat {
-      grid-column: 1 / -1; color: #9aa4b1; font-size: 10px; font-weight: 700;
-      text-transform: uppercase; letter-spacing: .08em; margin: 4px 2px 0;
+      color: #9aa4b1; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .08em; margin: 5px 2px 0;
     }
     .thumb {
-      height: 76px; padding: 0; border-radius: 6px; border: 1px solid #555d68;
+      height: 96px; padding: 0; border-radius: 6px; border: 1px solid #555d68;
       color: #f2f3f5; background: #262a30; overflow: hidden; cursor: pointer;
-      position: relative;
+      position: relative; flex: none;
     }
     .thumb span {
-      position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 2px 4px;
-      border-radius: 3px; background: rgba(20,23,27,.82); font-size: 10px;
-      line-height: 1.05; text-align: left;
+      position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 3px 6px;
+      border-radius: 3px; background: rgba(20,23,27,.82); font-size: 12px;
+      line-height: 1.1; text-align: left;
     }
     .thumb.active span {
       background: rgba(235,126,35,.92); color: #17191d; font-weight: 700;
@@ -206,12 +211,12 @@
           button.dataset.name = item.name;
           button.title = item.name;
           const svg = document.createElementNS(SVG_NS, 'svg');
-          svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+          svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
           button.appendChild(svg);
           const span = document.createElement('span');
           span.textContent = shortName(item.name);
           button.appendChild(span);
-          renderScene(svg, item.scene, 160, 100);
+          renderScene(svg, item.scene, 210, 96);
           button.addEventListener('click', () => send('selectModifier', { name: item.name }));
           gallery.appendChild(button);
         });

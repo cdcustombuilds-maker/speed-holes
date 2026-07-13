@@ -21,7 +21,8 @@ from modifiers.presets._shared import (
 
 
 _CM_PER_UNIT = {'mm': 0.1, 'cm': 1.0, 'in': 2.54}
-_MAX_PREVIEW_SHAPES = 80
+_MAX_PREVIEW_SHAPES = 150
+_BASE_VIEWPORTS = {}
 
 
 def _expression_to_internal(text, unit):
@@ -111,6 +112,22 @@ def _viewport(preset, params):
     return 3.3 * cell, 2.4 * cell
 
 
+def _base_viewport(preset):
+    """Viewport at the preset's registry defaults.
+
+    The card view is deliberately NOT rescaled to the live values: with a
+    fixed reference frame, growing the cell size visibly grows the openings
+    (clipping at the edges when oversized) instead of re-normalizing into an
+    identical-looking picture.
+    """
+    cached = _BASE_VIEWPORTS.get(preset.name)
+    if cached:
+        return cached
+    view = _viewport(preset, default_preview_params())
+    _BASE_VIEWPORTS[preset.name] = view
+    return view
+
+
 def _default_annotations(preset, params, expr):
     callouts = []
     if 'cell_size' in preset.inputs:
@@ -162,7 +179,7 @@ def build_scene(preset, values, expressions=None):
     except ValueError as error:
         valid, message = False, str(error)
 
-    view_w, view_h = _viewport(preset, params)
+    view_w, view_h = _base_viewport(preset)
     bounds = (-view_w * 0.5, -view_h * 0.5, view_w * 0.5, view_h * 0.5)
     angle = params.get('rotation', 0.0)
     frame = Frame(
