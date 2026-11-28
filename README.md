@@ -6,19 +6,22 @@ one extrude-cut feature, with no STL or mesh operations.
 
 ## Install from Fusion
 
-1. Install the free **Git To Fusion** helper once from Autodesk Marketplace.
-   Follow the Marketplace installer for your operating system.
-   [Windows installer](https://marketplace.autodesk.com/apps/27c6b84a-45bf-47e9-9213-b5474d9e81be) · [Mac installer](https://marketplace.autodesk.com/apps/859c63b3-151d-4457-825c-eaf71f4fca7b)
-2. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Select **Git To
-   Fusion** (also listed as **GitHubToFusion360**) and click **Run**.
-3. Paste the following repository URL into the helper and confirm the installation.
+1. In Fusion, open **File > View > Show Text Commands**. The shortcut is
+   **Ctrl+Alt+C** on Windows or **Option+Command+C** on Mac.
+2. Select **Py** at the bottom right of the panel. Copy the entire line below,
+   paste it into the command field and press **Enter**.
 
-   ```text
-   https://github.com/cdcustombuilds-maker/speed-holes
+   ```python
+   import hashlib, urllib.request; installer = urllib.request.urlopen("https://raw.githubusercontent.com/cdcustombuilds-maker/speed-holes/bc8ca0e3da4a6e6b63f97c72301facfe1c2b3477/distribution/fusion_install.py", timeout=20).read(32769); exec(installer, {"__name__": "__main__"}) if hashlib.sha256(installer).hexdigest() == "5b535dcfc83f69de41deac043358a094b6165c058ba569dca2abad12c2b828a5" else print("Installer verification failed. Copy the command again from the Speed Holes repository.")
    ```
 
-4. Reopen **Scripts and Add-Ins**, select **Speed Holes**, and click **Run**.
-   Enable **Run on Startup** to load it whenever Fusion opens.
+3. The installer verifies the latest public release, installs it in Fusion's
+   configured add-ins folder and starts **Speed Holes**. Find it under
+   **Design > Utilities > Add-Ins**. For automatic startup, open **Scripts and
+   Add-Ins**, select **Speed Holes**, and enable **Run on Startup**.
+
+The command verifies the installer itself before running it. You can inspect
+the exact version it uses. [Installer source](https://github.com/cdcustombuilds-maker/speed-holes/blob/bc8ca0e3da4a6e6b63f97c72301facfe1c2b3477/distribution/fusion_install.py)
 
 You can also install the release ZIP on Windows or macOS. Extract it to a permanent
 location, then choose **Scripts and Add-Ins > + > Script or add-in from device**
