@@ -417,5 +417,43 @@ class LifecycleRegressions(unittest.TestCase):
             self.assertNotIn('pattern_plan', context)
 
 
+class UpdateCommandTests(unittest.TestCase):
+    def test_toolbar_check_then_accept_update(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            installation = pathlib.Path(temporary)
+            (installation / 'Speed Holes.manifest').write_text('{"version":"2.1.0"}')
+            app, ui, panel = Mock(), Mock(), Mock()
+            app.userInterface = ui
+            ui.commandDefinitions.itemById.return_value = None
+            ui.workspaces.itemById.return_value.toolbarPanels.itemById.return_value = panel
+            panel.controls.itemById.return_value = None
+            definitions = {}
+            def define(identifier, *args):
+                definitions[identifier] = Mock()
+                return definitions[identifier]
+            ui.commandDefinitions.addButtonDefinition.side_effect = define
+            with patch.object(adsk.core, 'Application', types.SimpleNamespace(get=lambda: app), create=True), \
+                    patch.object(adsk.core, 'MessageBoxButtonTypes', types.SimpleNamespace(YesNoButtonType=1), create=True), \
+                    patch.object(adsk.core, 'DialogResults', types.SimpleNamespace(DialogYes=2), create=True), \
+                    patch.object(command.updates, 'latest_release', return_value=('2.2.0', 'digest')), \
+                    patch.object(command.updates, 'stage_release') as stage:
+                command.start(installation)
+                try:
+                    definition = definitions[command.UPDATE_COMMAND_ID]
+                    panel.controls.addCommand.assert_any_call(definition)
+                    event = Mock()
+                    definition.commandCreated.add.call_args.args[0].notify(event)
+                    execute = event.command.execute.add.call_args.args[0]
+                    ui.messageBox.return_value = 0
+                    execute.notify(Mock())
+                    stage.assert_not_called()
+                    ui.messageBox.return_value = 2
+                    execute.notify(Mock())
+                    stage.assert_called_once_with(installation, '2.2.0', 'digest')
+                    self.assertIn('restart Fusion', ui.messageBox.call_args.args[0])
+                finally:
+                    command.stop()
+
+
 if __name__ == '__main__':
     unittest.main()

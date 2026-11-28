@@ -13,6 +13,8 @@ from lib.fusion_helpers import active_design, show_error
 from lib import preview_model
 from lib import user_settings
 from lib import custom_tools, dxf_tools
+from lib import updates
+from speed_holes_loader import manifest_version, runtime_directory, version_number
 from modifiers.engine import read_input_from_def
 from modifiers.pattern_library import PatternLibraryModifier
 from modifiers.presets import (
@@ -26,6 +28,7 @@ from modifiers.presets import (
 
 COMMAND_ID = 'SpeedHoles_HoneycombCommand'
 EDIT_COMMAND_ID = 'SpeedHoles_EditHoneycombCommand'
+UPDATE_COMMAND_ID = 'SpeedHoles_CheckForUpdates'
 COMMAND_NAME = 'Speed Holes'
 COMMAND_DESCRIPTION = 'Create perforation and mesh cut patterns on a planar body face.'
 WORKSPACE_ID = 'FusionSolidEnvironment'
@@ -2040,7 +2043,50 @@ class CommandActivateHandler(adsk.core.CommandEventHandler):
         _send_tool_scene(inputs)
 
 
-def start():
+class UpdateExecuteHandler(adsk.core.CommandEventHandler):
+    def __init__(self, installation):
+        super().__init__()
+        self.installation = installation
+
+    def notify(self, args):
+        ui = adsk.core.Application.get().userInterface
+        title = 'Speed Holes Updates'
+        try:
+            if (self.installation / '.git').exists():
+                ui.messageBox('This copy of Speed Holes is managed by Git. Use Git to update this checkout.', title)
+                return
+            running = manifest_version(Path(__file__).resolve().parents[1])
+            installed = manifest_version(runtime_directory(self.installation))
+            latest, digest = updates.latest_release()
+            if version_number(latest) <= version_number(installed):
+                if installed != running:
+                    message = f'Version {installed} is ready. Restart Fusion to use it.'
+                else:
+                    message = f'Speed Holes {running} is up to date.'
+                ui.messageBox(message, title)
+                return
+            answer = ui.messageBox(
+                f'You are running Speed Holes {running}. Download version {latest} for the next Fusion start?',
+                title, adsk.core.MessageBoxButtonTypes.YesNoButtonType,
+            )
+            if answer == adsk.core.DialogResults.DialogYes:
+                updates.stage_release(self.installation, latest, digest)
+                ui.messageBox(f'Version {latest} is ready. Save your work and restart Fusion to use it.', title)
+        except Exception as error:
+            adsk.core.Application.get().log('Speed Holes update failed:\n' + traceback.format_exc())
+            ui.messageBox(f'Speed Holes could not complete the update.\n\n{error}', title)
+
+
+class UpdateCreatedHandler(adsk.core.CommandCreatedEventHandler):
+    def __init__(self, installation):
+        super().__init__()
+        self.execute_handler = UpdateExecuteHandler(installation)
+
+    def notify(self, args):
+        args.command.execute.add(self.execute_handler)
+
+
+def start(installation=None):
     app = adsk.core.Application.get()
     ui = app.userInterface
     command_definitions = ui.commandDefinitions
@@ -2066,6 +2112,16 @@ def start():
     edit_definition.commandCreated.add(edit_created_handler)
     _persistent_handlers.append(edit_created_handler)
 
+    update_definition = command_definitions.itemById(UPDATE_COMMAND_ID)
+    if not update_definition:
+        update_definition = command_definitions.addButtonDefinition(
+            UPDATE_COMMAND_ID, 'Check for Speed Holes Updates',
+            'Check GitHub for a new Speed Holes release.', _resource_dir(),
+        )
+    update_created = UpdateCreatedHandler(Path(installation or Path(__file__).resolve().parents[1]))
+    update_definition.commandCreated.add(update_created)
+    _persistent_handlers.append(update_created)
+
     workspace = ui.workspaces.itemById(WORKSPACE_ID)
     if not workspace:
         raise RuntimeError('The Fusion Design workspace is unavailable.')
@@ -2082,6 +2138,8 @@ def start():
         edit_control = panel.controls.addCommand(edit_definition)
         edit_control.isPromotedByDefault = True
         edit_control.isPromoted = True
+    if not panel.controls.itemById(UPDATE_COMMAND_ID):
+        panel.controls.addCommand(update_definition)
 
 
 def stop():
@@ -2091,11 +2149,11 @@ def stop():
     if workspace:
         panel = workspace.toolbarPanels.itemById(PANEL_ID)
         if panel:
-            for command_id in (COMMAND_ID, EDIT_COMMAND_ID):
+            for command_id in (COMMAND_ID, EDIT_COMMAND_ID, UPDATE_COMMAND_ID):
                 control = panel.controls.itemById(command_id)
                 if control:
                     control.deleteMe()
-    for command_id in (COMMAND_ID, EDIT_COMMAND_ID):
+    for command_id in (COMMAND_ID, EDIT_COMMAND_ID, UPDATE_COMMAND_ID):
         command_definition = ui.commandDefinitions.itemById(command_id)
         if command_definition:
             command_definition.deleteMe()

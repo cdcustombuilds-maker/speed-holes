@@ -3,9 +3,9 @@
   "type": "addin",
   "author": "Speed Holes",
   "description": {
-    "": "Create editable parametric-style honeycomb cut patterns in solid bodies."
+    "": "Create editable perforation patterns on planar faces of sheet-metal and solid bodies."
   },
-  "version": "2.0.0",
+  "version": "2.1.0",
   "runOnStartup": false,
   "supportedOS": "windows|mac",
   "editEnabled": true,

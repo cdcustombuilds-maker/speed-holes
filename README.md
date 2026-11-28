@@ -4,44 +4,45 @@ Speed Holes is a Fusion 360 Python add-in that creates editable perforation and
 mesh patterns in sheet-like solid bodies. It generates native sketch geometry and
 one extrude-cut feature, with no STL or mesh operations.
 
-## Install from GitHub
+## Install from Fusion
 
-1. Accept the repository invitation and sign in to **GitHub Desktop** with the
-   invited GitHub account. [Download GitHub Desktop](https://desktop.github.com/download/)
-2. On this repository's GitHub page, click **Code > Open with GitHub Desktop**.
-   In **Local path**, set the last folder name to `Speed Holes` (with the space),
-   choose a location where you'll keep it, and click **Clone**.
-   [GitHub's cloning guide](https://docs.github.com/en/desktop/adding-and-cloning-repositories/cloning-a-repository-from-github-to-github-desktop)
+1. Install the free **Git To Fusion** helper once from Autodesk Marketplace.
+   Follow the Marketplace installer for your operating system.
+   [Windows installer](https://marketplace.autodesk.com/apps/27c6b84a-45bf-47e9-9213-b5474d9e81be) · [Mac installer](https://marketplace.autodesk.com/apps/859c63b3-151d-4457-825c-eaf71f4fca7b)
+2. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Select **Git To
+   Fusion** (also listed as **GitHubToFusion360**) and click **Run**.
+3. Paste the following repository URL into the helper and confirm the installation.
 
-   If you already use Git, you can clone from a terminal instead.
-
-   ```sh
-   git clone https://github.com/cdcustombuilds-maker/speed-holes.git "Speed Holes"
+   ```text
+   https://github.com/cdcustombuilds-maker/speed-holes
    ```
 
-3. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Click
-   **+ > Script or add-in from device** and select the cloned **Speed Holes**
-   folder containing `Speed Holes.manifest`. [Autodesk's add-in guide](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/WritingDebugging_UM.htm)
-4. Select **Speed Holes** and click **Run**. Enable **Run on Startup** if you want it
-   to load whenever Fusion opens. The **Speed Holes** button appears in the Design
-   workspace's Add-Ins panel.
+4. Reopen **Scripts and Add-Ins**, select **Speed Holes**, and click **Run**.
+   Enable **Run on Startup** to load it whenever Fusion opens.
 
-If Fusion still lists an older Speed Holes script, remove that registration and
-select the cloned folder on the **Add-Ins** tab.
+You can also install the release ZIP on Windows or macOS. Extract it to a permanent
+location, then choose **Scripts and Add-Ins > + > Script or add-in from device**
+and select the extracted **Speed Holes** folder containing `Speed Holes.manifest`.
+If migrating from a linked Git checkout, stop and unlink that copy in Fusion first.
+[Download Speed-Holes.zip](https://github.com/cdcustombuilds-maker/speed-holes/releases/latest/download/Speed-Holes.zip)
 
-## Get updates
+## Update from Fusion
 
-Quit Fusion. In **GitHub Desktop**, select **speed-holes**, click **Fetch origin**,
-then click **Pull origin** if updates are available.
+In the Design workspace, open **Utilities > Add-Ins > Check for Speed Holes Updates**.
+The command shows your version and checks the latest published release. When it
+offers a newer version, choose **Yes**, save your work, and restart Fusion.
+If **Run on Startup** is off, run Speed Holes again from **Scripts and Add-Ins**.
+Your patterns, custom tools and saved settings carry over.
 
-If you use the terminal, open it inside the cloned **Speed Holes** folder and run
+Development checkouts use `git pull --ff-only`. To publish an update for the
+in-Fusion command, bump the three-part version in `Speed Holes.manifest`, commit
+and push it, then create and push the matching tag (for example, `v2.1.1`).
+From the project root, package and publish that tag as a stable GitHub release.
 
 ```sh
-git pull --ff-only
+git archive --format=zip --prefix="Speed Holes/" -o Speed-Holes.zip v2.1.1 -- "Speed Holes.py" "Speed Holes.manifest" speed_holes_loader.py ScriptIcon.svg commands lib modifiers resources
+gh release create v2.1.1 Speed-Holes.zip --verify-tag --generate-notes --latest
 ```
-
-Reopen Fusion. If **Run on Startup** is off, select **Speed Holes** in the
-Add-Ins dialog and click **Run**. Fusion uses the same folder after each update.
 
 ## Use
 
