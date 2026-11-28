@@ -8,6 +8,7 @@ derived from the registry.
 
 from modifiers.presets.descriptor import InputDef, Preset  # noqa: F401
 from modifiers.presets._shared import SHARED_INPUT_DEFS, Frame  # noqa: F401
+from modifiers.presets import custom_dxf
 from modifiers.presets import (
     chevron,
     cross_grid,
@@ -42,6 +43,7 @@ PRESETS = (
     rounded_rect.PRESET,
     cross_grid.PRESET,
     chevron.PRESET,
+    custom_dxf.PRESET,
 )
 
 REGISTRY = {preset.name: preset for preset in PRESETS}

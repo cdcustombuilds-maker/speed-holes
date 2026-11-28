@@ -109,7 +109,7 @@ class RegistrySnapshotTests(unittest.TestCase):
     def test_preset_names_and_order_are_frozen(self):
         names = tuple(preset.name for preset in presets.PRESETS)
         self.assertEqual(names[:len(LEGACY_PRESET_NAMES)], LEGACY_PRESET_NAMES)
-        self.assertEqual(names, LEGACY_PRESET_NAMES + NEW_PRESET_NAMES)
+        self.assertEqual(names, LEGACY_PRESET_NAMES + NEW_PRESET_NAMES + ('Custom DXF',))
         self.assertEqual(tuple(presets.REGISTRY), names)
 
     def test_default_settings_keep_every_legacy_key_and_value(self):
@@ -130,7 +130,8 @@ class RegistrySnapshotTests(unittest.TestCase):
         for name, expected in LEGACY_RELEVANT.items():
             preset = presets.REGISTRY[name]
             self.assertEqual(
-                preset.relevant_input_ids(get_default), expected, name
+                preset.relevant_input_ids(get_default),
+                expected | ({'fillet_radius'} if preset.slug in ('square_grid', 'triangle', 'honeycomb', 'diamond') else set()), name
             )
 
     def test_gradient_follow_hole_size_swaps_cell_for_web(self):
@@ -155,7 +156,7 @@ class RegistryIntegrityTests(unittest.TestCase):
                 self.assertIn(input_id, defined, preset.name)
 
     def test_every_preset_is_well_formed(self):
-        categories = {'Grids', 'Slots', 'Meshes', 'Radial', 'Gradient'}
+        categories = {'Grids', 'Slots', 'Meshes', 'Radial', 'Gradient', 'Custom'}
         slugs = set()
         for preset in presets.PRESETS:
             self.assertTrue(callable(preset.generate_specs), preset.name)
@@ -166,7 +167,7 @@ class RegistryIntegrityTests(unittest.TestCase):
             self.assertTrue(preset.display_short_name(), preset.name)
 
     def test_input_defs_have_valid_kinds(self):
-        kinds = {'value', 'bool', 'int_spinner', 'dropdown'}
+        kinds = {'value', 'bool', 'int_spinner', 'dropdown', 'string'}
         for definition in presets.ALL_INPUT_DEFS:
             self.assertIn(definition.kind, kinds, definition.id)
             if definition.kind == 'dropdown':

@@ -8,6 +8,7 @@ cut. No ``adsk`` imports allowed here.
 
 import math
 
+from lib.cutter_geometry import Outline, TOL, minimum_web, spec_contours
 from lib.spec_clipping import points_cross_bounds
 from modifiers.presets import ALL_INPUT_DEFS, PRESETS
 from modifiers.presets._shared import (
@@ -61,6 +62,8 @@ def _rounded(value):
 
 
 def _shape_from_spec(spec):
+    if spec['type'] == 'curves':
+        return {'t': 'curves', 'contours': spec['contours']}
     if spec['type'] == 'circle':
         return {
             't': 'circle',
@@ -95,7 +98,8 @@ def _shape_from_spec(spec):
         )
     else:
         points = spec['points']
-    return {'t': 'poly', 'pts': [[_rounded(x), _rounded(y)] for x, y in points]}
+    return {'t': 'poly', 'pts': [[_rounded(x), _rounded(y)] for x, y in points],
+            'holes': [[[_rounded(x), _rounded(y)] for x, y in hole] for hole in spec.get('holes', [])]}
 
 
 def _viewport(preset, params):
@@ -163,6 +167,7 @@ def build_scene(preset, values, expressions=None):
     """
     params = default_preview_params()
     params.update(values)
+    params['modifier_name'] = preset.name
     # The card previews the tool itself; boundary clipping is a model concern.
     params['allow_partial_cuts'] = False
     expressions = expressions or default_expressions()
@@ -179,7 +184,7 @@ def build_scene(preset, values, expressions=None):
     except ValueError as error:
         valid, message = False, str(error)
 
-    view_w, view_h = _base_viewport(preset)
+    view_w, view_h = _viewport(preset, params) if preset.slug == 'custom_dxf' else _base_viewport(preset)
     bounds = (-view_w * 0.5, -view_h * 0.5, view_w * 0.5, view_h * 0.5)
     angle = params.get('rotation', 0.0)
     frame = Frame(
@@ -194,8 +199,13 @@ def build_scene(preset, values, expressions=None):
         stop_after=_MAX_PREVIEW_SHAPES,
         candidate_limit=20000,
     )
+    gap = None
     try:
-        preset.generate_specs(frame, params)
+        if valid:
+            preset.generate_specs(frame, params)
+            gap = minimum_web([Outline(spec_contours(spec)) for spec in frame.specs])
+            if gap is not None and gap <= TOL:
+                raise ValueError('Neighbouring cutters touch or overlap. Adjust spacing, size or rotation.')
     except Exception as error:
         if valid:
             valid, message = False, str(error)
@@ -222,6 +232,7 @@ def build_scene(preset, values, expressions=None):
     return {
         'view': {'w': _rounded(view_w), 'h': _rounded(view_h)},
         'material': True,
+        'min_web': gap,
         'shapes': shapes,
         'construction': construction,
         'callouts': list(annotations.get('callouts', [])) if valid else [],
@@ -236,6 +247,8 @@ def build_gallery():
     expressions = default_expressions()
     items = []
     for preset in PRESETS:
+        if preset.slug == 'custom_dxf':
+            continue  # Imported through its dedicated editor controls.
         values = dict(params)
         values['modifier_name'] = preset.name
         scene = build_scene(preset, values, expressions)

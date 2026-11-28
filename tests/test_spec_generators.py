@@ -1,6 +1,7 @@
 """Pure smoke and geometry tests for every preset's spec generator."""
 
 import math
+import json
 import pathlib
 import sys
 import unittest
@@ -23,6 +24,11 @@ BOUNDS = (-10.0, -10.0, 10.0, 10.0)
 
 # Internal-unit (cm) equivalents of the registry defaults.
 DEFAULT_PARAMS = {
+    'custom_geometry': json.dumps({'version': 1, 'loops': [[[-1,-1],[1,-1],[1,1],[-1,1]]]}),
+    'custom_width': 2.0,
+    'custom_gap_x': 0.5,
+    'custom_gap_y': 0.5,
+    'custom_stagger': False,
     'cell_size': 4.0,
     'web_thickness': 0.6,
     'origin_offset_x': 0.0,
@@ -107,6 +113,10 @@ def run_preset(name, overrides=None, stop_after=500):
 
 
 class SpecGeneratorSmokeTests(unittest.TestCase):
+    def test_full_generation_has_no_opening_cap(self):
+        specs = run_preset('Round Hole Grid', {'cell_size': 0.3, 'hole_diameter': 0.2}, stop_after=None)
+        self.assertGreater(len(specs), 1500)
+
     def test_every_preset_emits_finite_closed_shapes(self):
         for preset in presets.PRESETS:
             with self.subTest(preset=preset.name):

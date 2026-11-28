@@ -62,11 +62,38 @@
             cx: tx(shape.cx), cy: ty(shape.cy), r: Math.max(shape.r * scale, 0.6),
             fill: COLORS.background, stroke: cutColor, 'stroke-width': 1.6,
           }));
+        } else if (shape.t === 'curves') {
+          const xy = p => `${tx(p[0])},${ty(p[1])}`;
+          const d = shape.contours.map(contour => {
+            let path = '';
+            contour.forEach((curve, index) => {
+              if (curve.type === 'circle') {
+                const [cx, cy] = curve.center, r = curve.radius, sr = r * scale;
+                path += `M${xy([cx+r, cy])} A${sr},${sr} 0 1 0 ${xy([cx-r, cy])} A${sr},${sr} 0 1 0 ${xy([cx+r, cy])} `;
+              } else {
+                if (index === 0) path += `M${xy(curve.start)} `;
+                if (curve.type === 'line') path += `L${xy(curve.end)} `;
+                else {
+                  const [cx, cy] = curve.center;
+                  const x = curve.start[0]-cx, y = curve.start[1]-cy;
+                  const c = Math.cos(curve.sweep), s = Math.sin(curve.sweep);
+                  const end = [cx+x*c-y*s, cy+x*s+y*c];
+                  const r = curve.radius * scale;
+                  path += `A${r},${r} 0 ${Math.abs(curve.sweep) > Math.PI ? 1 : 0} ${curve.sweep > 0 ? 0 : 1} ${xy(end)} `;
+                }
+              }
+            });
+            return path + 'Z';
+          }).join(' ');
+          svg.appendChild(el('path', {d, fill: COLORS.background, stroke: cutColor,
+            'fill-rule': 'evenodd', 'stroke-width': 1.6, 'stroke-linejoin': 'round'}));
         } else if (shape.t === 'poly') {
-          const points = shape.pts
-            .map((p) => `${tx(p[0]).toFixed(2)},${ty(p[1]).toFixed(2)}`).join(' ');
-          svg.appendChild(el('polygon', {
-            points, fill: COLORS.background, stroke: cutColor,
+          const rings = [shape.pts, ...(shape.holes || [])];
+          const d = rings.map(ring => ring.map((p, i) =>
+            `${i ? 'L' : 'M'}${tx(p[0]).toFixed(2)},${ty(p[1]).toFixed(2)}`
+          ).join(' ') + ' Z').join(' ');
+          svg.appendChild(el('path', {
+            d, fill: COLORS.background, stroke: cutColor, 'fill-rule': 'evenodd',
             'stroke-width': 1.6, 'stroke-linejoin': 'round',
           }));
         }

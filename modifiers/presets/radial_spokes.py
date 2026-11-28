@@ -26,8 +26,6 @@ def generate_specs(frame, params):
     count = params['radial_spoke_count']
     length = outer - inner
     center_radius = (outer + inner) * 0.5
-    # Partial spokes are left whole here and split by the sketch boundary later.
-    boundary_split = bool(params.get('allow_partial_cuts')) and not params['borderless']
     for index in range(count):
         spoke_angle = frame.angle + index * 2.0 * math.pi / count
         cx = frame.origin_x + center_radius * math.cos(spoke_angle)
@@ -40,11 +38,7 @@ def generate_specs(frame, params):
             'width': width,
             'angle': spoke_angle,
         }
-        if boundary_split:
-            done = frame.emit_boundary_split(spec, sample)
-        else:
-            done = frame.emit(spec, sample)
-        if done:
+        if frame.emit(spec, sample):
             return
 
 

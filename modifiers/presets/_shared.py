@@ -13,13 +13,20 @@ SHARED_INPUT_DEFS = (
     InputDef('origin_offset_y', 'Origin Y offset', 'value', '0 mm', scope='placement', group='placement'),
     InputDef('rotation', 'Pattern angle', 'value', '0 deg', unit='deg', scope='pattern', group='placement'),
     InputDef('cell_size', 'Cell size', 'value', '40 mm', scope='tool', group='tool'),
+    InputDef('fillet_radius', 'Corner fillet radius', 'value', '0 mm', group='tool'),
+    InputDef('bend_clearance', 'Bend edge clearance', 'value', '5 mm', scope='border', group='border'),
+    InputDef('fastener_clearance', 'Fastener clearance', 'value', '5 mm', scope='border', group='border'),
     InputDef('web_thickness', 'Web thickness', 'value', '6 mm', scope='tool', group='tool'),
     InputDef('borderless', 'External border', 'bool', False, scope='border', group='border', invert_persisted=True),
     InputDef('edge_margin', 'External border margin', 'value', '20 mm', scope='border', group='border'),
     InputDef('internal_borders', 'Internal borders', 'bool', True, scope='border', group='border'),
     InputDef('internal_border_margin', 'Internal border margin', 'value', '5 mm', scope='border', group='border'),
     InputDef('allow_partial_cuts', 'Allow partial cuts', 'bool', False, scope='border', group='border'),
-    InputDef('fill_small_holes', 'Fill small holes below (%)', 'int_spinner', 20, min_value=0, max_value=100, step=1, scope='border', group='border'),
+    InputDef(
+        'fill_small_holes', 'Minimum retained opening area (%)', 'int_spinner', 20,
+        min_value=0, max_value=100, step=1, scope='border', group='border',
+        input_style='slider',
+    ),
     InputDef('tool_rotation', 'Tool rotation', 'value', '0 deg', unit='deg', scope='tool', group='tool'),
     InputDef(
         'cut_depth', 'Cut depth', 'dropdown', 'Selected wall',
@@ -34,11 +41,19 @@ def validate_shared_params(params, allow_web_ge_cell=False, context=None):
     cell = params['cell_size']
     web = params['web_thickness']
     margin = params['edge_margin']
-    if cell <= 0:
+    from modifiers.presets import preset_for
+    preset = preset_for(params.get('modifier_name'))
+    relevant = preset.relevant_input_ids(params.get)
+    if 'fillet_radius' in relevant and params.get('fillet_radius', 0) < 0:
+        raise ValueError('Corner fillet radius cannot be negative.')
+    for selection, clearance in (('bend_edges', 'bend_clearance'), ('fasteners', 'fastener_clearance')):
+        if context and context.get(selection) and params[clearance] <= 0:
+            raise ValueError('Selected keep-outs require a positive clearance.')
+    if 'cell_size' in relevant and cell <= 0:
         raise ValueError('Cell size must be greater than zero.')
-    if web <= 0:
+    if 'web_thickness' in relevant and web <= 0:
         raise ValueError('Web thickness must be greater than zero.')
-    if web >= cell and not allow_web_ge_cell:
+    if {'web_thickness', 'cell_size'} <= relevant and web >= cell and not allow_web_ge_cell:
         raise ValueError('Web thickness must be smaller than cell size.')
     if not params['borderless'] and margin < 0:
         raise ValueError('External border margin cannot be negative.')
@@ -222,14 +237,25 @@ class Frame:
         self.candidate_limit = candidate_limit
         self._accept = accept
         self.specs = []
+        self._candidate_count = 0
+        self.checkpoint = None
+
+    def _bounded_centers(self, centers):
+        for center in centers:
+            self._candidate_count += 1
+            if self.candidate_limit is not None and self._candidate_count > self.candidate_limit:
+                raise ValueError('Too many candidate openings. Increase the cell size or reduce the pattern area.')
+            if self.checkpoint and self._candidate_count % 256 == 0:
+                self.checkpoint('Checking candidate openings...', 15)
+            yield center
 
     def grid_centers(self, pitch_x, pitch_y, stagger=False):
-        return grid_centers(
+        return self._bounded_centers(grid_centers(
             self.bounds, self.origin_x, self.origin_y, self.angle, pitch_x, pitch_y, stagger
-        )
+        ))
 
     def radial_centers(self, pitch):
-        return radial_centers(self.bounds, self.origin_x, self.origin_y, self.angle, pitch)
+        return self._bounded_centers(radial_centers(self.bounds, self.origin_x, self.origin_y, self.angle, pitch))
 
     def accept(self, spec, sample):
         """Run acceptance/clipping only; returns the accepted spec or None."""

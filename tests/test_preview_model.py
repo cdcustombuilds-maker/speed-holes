@@ -22,6 +22,10 @@ class PreviewSceneTests(unittest.TestCase):
                 values = dict(params)
                 values['modifier_name'] = preset.name
                 scene = preview_model.build_scene(preset, values)
+                if preset.slug == 'custom_dxf':
+                    self.assertFalse(scene['valid'])
+                    self.assertIn('Import', scene['message'])
+                    continue
                 self.assertTrue(scene['valid'], scene['message'])
                 self.assertTrue(scene['shapes'], preset.name)
                 self.assertGreater(scene['view']['w'], 0)
@@ -63,7 +67,7 @@ class PreviewSceneTests(unittest.TestCase):
         items = preview_model.build_gallery()
         self.assertEqual(
             [item['name'] for item in items],
-            [preset.name for preset in presets.PRESETS],
+            [preset.name for preset in presets.PRESETS if preset.slug != 'custom_dxf'],
         )
         for item in items:
             self.assertTrue(item['category'])

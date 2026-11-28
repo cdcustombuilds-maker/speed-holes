@@ -35,6 +35,7 @@ class InputDef:
     # The 'External border' checkbox stores the inverse of its UI state
     # ('borderless'). default/settings always hold the persisted meaning.
     invert_persisted: bool = False
+    input_style: str = 'default'  # integer input: 'default' or 'slider'
 
 
 @dataclass(frozen=True)

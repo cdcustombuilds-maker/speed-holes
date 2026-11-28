@@ -24,6 +24,7 @@ print(json.dumps({
     'gallery': {'selected': items[0]['name'], 'items': items},
     'toolMain': tool('Teardrop Holes', 'main'),
     'toolEditor': tool('Radial Spoke Pattern', 'editor'),
+    'toolResized': tool('Radial Spoke Pattern', 'editor', {'radial_spoke_width': 0.6}),
     'toolInvalid': tool('Round Hole Grid', 'main', {'hole_diameter': 99.0}),
 }))
 `;
@@ -34,8 +35,9 @@ function makeNode(tag) {
     classList: { toggle() {}, add() {}, remove() {} },
     setAttribute(k, v) { node.attrs[k] = v; },
     appendChild(c) { node.children.push(c); return c; },
-    addEventListener() {},
-    querySelector() { return makeNode('q'); },
+    events: {}, value: '',
+    addEventListener(name, callback) { node.events[name] = callback; },
+    querySelector(selector) { return node.children.find(c => c.tag === selector) || null; },
     querySelectorAll() { return []; },
   };
   Object.defineProperty(node, 'innerHTML', {
@@ -60,10 +62,13 @@ function runPage(htmlPath, payloads, expectGallery) {
   const sent = [];
   let loadFn = null;
   const documentStub = {
+    body: makeNode('body'),
+    addEventListener() {},
     getElementById: (id) => byId[id] || (byId[id] = makeNode(id)),
     createElement: (t) => makeNode(t),
     createElementNS: (ns, t) => makeNode(t),
-    querySelectorAll: () => [],
+    querySelectorAll: (selector) => selector === '.thumb'
+      ? (byId.gallery ? byId.gallery.children.filter(c => c._cls === 'thumb') : []) : [],
   };
   const windowStub = {
     adsk: { fusionSendData: (a, d) => sent.push([a, d]) },
@@ -90,6 +95,18 @@ function runPage(htmlPath, payloads, expectGallery) {
     process.exitCode = 1;
     return;
   }
+  handler.handle('updateTool', JSON.stringify({name: 'Custom DXF', mode: 'editor', scene: {
+    view: {w: 10, h: 10}, valid: true, shapes: [{t: 'curves', contours: [
+      [{type: 'circle', center: [0,0], radius: 2}],
+      [{type: 'arc', center: [0,0], radius: 1, start: [1,0], sweep: -Math.PI},
+       {type: 'line', start: [-1,0], end: [1,0]}]
+    ]}]
+  }}));
+  const nativePath = card.children.find(c => c.tag === 'path' && c.attrs['fill-rule'] === 'evenodd');
+  if (!nativePath || (nativePath.attrs.d.match(/A/g) || []).length !== 3) {
+    throw new Error('Native curves must render as SVG arcs, including circle islands');
+  }
+  if (sent.some(([a]) => a === 'logError')) throw new Error('Native curve preview failed');
   if (expectGallery) {
     const gallery = byId['gallery'];
     const thumbs = gallery.children.filter((c) => c._cls === 'thumb').length;
@@ -100,6 +117,63 @@ function runPage(htmlPath, payloads, expectGallery) {
       return;
     }
     console.log(htmlPath, `OK (card drawn, ${thumbs} thumbs under ${headers} category headers)`);
+    handler.handle('updateTool', JSON.stringify(livePayloads.toolEditor));
+    if (byId.back.style.display !== 'block') throw new Error('Editor return button is hidden');
+    byId.back.events.click();
+    if (!sent.some(([action]) => action === 'closeToolEditor')) throw new Error('Return action not sent');
+    byId.importDXF.events.click();
+    byId.saveCustom.events.click();
+    handler.handle('customLibrary', JSON.stringify({items: [{id: 'test', name: '<My tool>'}], message: 'Saved'}));
+    byId.savedTools.events.change({target: {value: 'test'}});
+    for (const action of ['importDXF', 'saveCustomTool', 'loadCustomTool']) {
+      if (!sent.some(([a]) => a === action)) throw new Error(`Missing custom action: ${action}`);
+    }
+    if (byId.savedTools.children[1].textContent !== '<My tool>') throw new Error('Saved tool names must be text');
+    if (byId.customStatus.textContent !== 'Saved') throw new Error('Custom status not shown');
+    if (!byId.updateCustom.disabled) throw new Error('Updating requires a loaded custom tool');
+    handler.handle('updateTool', JSON.stringify({...livePayloads.toolEditor, name: 'Custom DXF', libraryId: 'test'}));
+    handler.handle('customLibrary', JSON.stringify({items: [{id: 'test', name: '<My tool>'}], selectedId: 'test'}));
+    if (byId.savedTools.value !== 'test' || byId.updateCustom.disabled) throw new Error('Loaded tool identity was lost');
+    byId.updateCustom.events.click();
+    byId.replaceCustom.events.click();
+    byId.removeCustom.events.click();
+    if (sent.some(([a]) => a === 'removeCustomTool')) throw new Error('Removal must wait for confirmation');
+    if (!byId.removeQuestion.textContent.includes('<My tool>')) throw new Error('Removal must identify the tool');
+    byId.cancelRemove.events.click();
+    byId.confirmRemove.events.click();
+    if (sent.some(([a]) => a === 'removeCustomTool')) throw new Error('Cancelled removal was sent');
+    byId.removeCustom.events.click();
+    byId.confirmRemove.events.click();
+    for (const action of ['updateCustomTool', 'replaceCustomDXF', 'removeCustomTool']) {
+      const request = sent.find(([a]) => a === action);
+      if (!request || JSON.parse(request[1]).id !== 'test') throw new Error(`Wrong target for ${action}`);
+    }
+    handler.handle('customLibrary', JSON.stringify({items: [], selectedId: null, message: 'Removed'}));
+    if (!byId.removeCustom.disabled || !byId.updateCustom.disabled) throw new Error('Removed entry still editable');
+    handler.handle('updateTool', JSON.stringify(livePayloads.toolEditor));
+    const selected = gallery.children.find(c => c.dataset.name === livePayloads.toolEditor.name);
+    const previousThumb = JSON.stringify(selected.querySelector('svg').children);
+    const previousCard = JSON.stringify(card.children);
+    handler.handle('updateTool', JSON.stringify(livePayloads.toolResized));
+    if (JSON.stringify(selected.querySelector('svg').children) === previousThumb) {
+      throw new Error('Selected thumbnail did not update after changing dimensions');
+    }
+    if (JSON.stringify(card.children) === previousCard) throw new Error('Main card did not update');
+    byId.search.value = 'round';
+    byId.search.events.input();
+    const found = gallery.children.filter(c => c._cls === 'thumb');
+    if (!found.length || found.some(c => !c.dataset.name.toLowerCase().includes('round'))) {
+      throw new Error('Preset search returned incorrect results');
+    }
+    byId.search.value = '';
+    byId.category.value = 'Slots';
+    byId.category.events.change();
+    if (gallery.children.filter(c => c._cls === 'cat').length !== 1) {
+      throw new Error('Category filtering did not isolate one category');
+    }
+    byId.search.value = 'no matching preset';
+    byId.search.events.input();
+    if (!gallery.children.some(c => c._cls === 'empty')) throw new Error('Missing empty-search feedback');
   } else {
     console.log(htmlPath, 'OK (card drawn)');
   }
@@ -108,6 +182,7 @@ function runPage(htmlPath, payloads, expectGallery) {
 const payloads = JSON.parse(
   execSync('py -3 -', { input: PAYLOAD_SCRIPT, encoding: 'utf8' })
 );
+const livePayloads = payloads;
 const asJson = (value) => JSON.stringify(value);
 
 runPage('resources/tool_editor/index.html', [

@@ -1,5 +1,6 @@
 """Cross / plus grid preset."""
 
+from lib.cutter_geometry import emit_polygon
 from modifiers.presets.descriptor import InputDef, Preset
 from modifiers.presets._shared import cross_points
 
@@ -19,7 +20,7 @@ def generate_specs(frame, params):
     arm = params['cross_arm_width']
     for (cx, cy), _row, _column in frame.grid_centers(cell, cell, False):
         points = cross_points(cx, cy, size, arm, frame.tool_angle)
-        if frame.emit({'type': 'polygon', 'points': points}, points):
+        if emit_polygon(frame, params, points):
             return
 
 
@@ -27,7 +28,7 @@ PRESET = Preset(
     name='Cross Grid',
     slug='cross_grid',
     category='Grids',
-    inputs=('cell_size', 'tool_rotation', 'cross_size', 'cross_arm_width'),
+    inputs=('fillet_radius', 'cell_size', 'tool_rotation', 'cross_size', 'cross_arm_width'),
     generate_specs=generate_specs,
     validate=validate,
     input_defs=(

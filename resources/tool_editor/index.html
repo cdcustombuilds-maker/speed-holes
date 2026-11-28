@@ -4,11 +4,39 @@
   <meta charset="utf-8">
   <style>
     * { box-sizing: border-box; }
-    html, body { height: 100%; }
+    html, body { width: 100%; height: 100%; }
     body { margin: 0; background: transparent; font-family: Arial, sans-serif; }
-    button { font-family: inherit; }
+    button, input, select { font-family: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid #f2a33a; outline-offset: -2px;
+    }
+    #filters { display: none; gap: 6px; flex: none; }
+    #filters input, #filters select {
+      width: 100%; min-width: 0; padding: 7px; color: #f2f3f5;
+      background: #262a30; border: 1px solid #697481; border-radius: 4px;
+    }
+    #editorHelp { display: none; color: #c4ccd5; font-size: 11px; margin: 0; flex: none; }
+    body.editor #filters { display: flex; }
+    @media (max-width: 300px) { body.editor #filters { flex-direction: column; } }
+    body.editor #editorHelp { display: block; }
+    #customTools { display: none; flex: none; color: #737e89; font-size: 12px; }
+    body.editor #customTools { display: block; }
+    #customTools summary { cursor: pointer; padding: 5px 0; font-weight: bold; }
+    #customActions { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 0; }
+    #customActions button, #savedTools {
+      padding: 6px; border: 1px solid #697481; border-radius: 4px;
+      background: #262a30; color: #f2f3f5; min-width: 0;
+    }
+    #savedTools { width: 100%; }
+    #customStatus { margin: 4px 0; max-height: 52px; overflow-y: auto; }
+    #customActions button:disabled { opacity: .45; cursor: default; }
+    #removeConfirm { display: none; padding: 7px; border: 1px solid #cf733a; border-radius: 4px; }
+    #removeConfirm p { margin: 0 0 6px; }
+    body.library #filters, body.library #editorHelp, body.library #gallery { display: none !important; }
+    body.library #customTools { overflow-y: auto; flex: 1; min-height: 0; }
     #tool {
-      width: 100%; height: 176px; padding: 0; overflow: hidden; cursor: pointer;
+      display: block; width: 100%; height: 176px; flex: none;
+      padding: 0; overflow: hidden; cursor: pointer;
       color: #f2f3f5; background: #262a30; border: 1px solid #555d68;
       border-radius: 8px; position: relative;
     }
@@ -27,21 +55,32 @@
     .label.invalid { color: #ff9d99; }
     .hint { float: right; color: #f09a50; }
     #back {
-      display: none; width: 100%; margin: 0 0 6px; padding: 8px;
+      display: none; width: 100%; flex: none; margin: 0; padding: 8px;
       border: 1px solid #f2a33a; border-radius: 6px; cursor: pointer;
       background: rgba(242,163,58,.14); color: #f2a33a; font-size: 12px;
       font-weight: 700; text-align: center;
     }
     #back:hover { background: rgba(242,163,58,.28); }
     #gallery {
-      display: none; grid-template-columns: 1fr; gap: 7px; padding-right: 5px;
-      height: calc(100vh - 44px); overflow-y: auto;
+      display: none; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 7px; padding: 0 5px 2px 0;
+      align-content: start;
+      height: calc(100vh - 140px); overflow-y: auto;
+    }
+    body.editor { display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+    body.editor #tool {
+      height: 94px; cursor: default; border-color: #f2a33a;
+      box-shadow: inset 0 0 0 1px rgba(242,163,58,.3);
+    }
+    body.editor #back { display: block; }
+    body.editor #gallery {
+      display: grid; flex: 1; min-height: 0; height: auto; overflow-y: auto;
     }
     #gallery::-webkit-scrollbar { width: 8px; }
     #gallery::-webkit-scrollbar-thumb { background: #555d68; border-radius: 4px; }
     #gallery::-webkit-scrollbar-thumb:hover { background: #6a7482; }
     #gallery::-webkit-scrollbar-track { background: rgba(20,23,27,.35); border-radius: 4px; }
     .cat {
+      grid-column: 1 / -1;
       color: #9aa4b1; font-size: 11px; font-weight: 700;
       text-transform: uppercase; letter-spacing: .08em; margin: 5px 2px 0;
     }
@@ -55,6 +94,9 @@
       border-radius: 3px; background: rgba(20,23,27,.82); font-size: 12px;
       line-height: 1.1; text-align: left;
     }
+    .thumb svg { height: 62px; }
+    .thumb span { bottom: 2px; left: 2px; right: 2px; min-height: 28px; font-size: 11px; }
+    .empty { grid-column: 1 / -1; color: #c4ccd5; font-size: 12px; padding: 10px 2px; }
     .thumb.active span {
       background: rgba(235,126,35,.92); color: #17191d; font-weight: 700;
     }
@@ -66,6 +108,32 @@
     <div id="cardLabel" class="label"><span id="name">Cutting Tool</span><span class="hint" id="hint">Click to edit</span></div>
   </button>
   <button id="back" title="Return to the pattern settings">&#9664; Done &mdash; back to pattern settings</button>
+  <details id="customTools">
+    <summary>Custom tool library</summary>
+    <div id="customActions">
+      <button id="importDXF" type="button">Import DXF…</button>
+      <button id="saveCustom" type="button" disabled>Save as new</button>
+      <select id="savedTools" aria-label="Load a saved custom tool"><option value="">Load saved tool…</option></select>
+      <button id="updateCustom" type="button" disabled>Update saved tool</button>
+      <button id="replaceCustom" type="button" disabled title="Choose a replacement DXF, keeping the current name, width and spacing. Update saved tool stores it.">Replace DXF…</button>
+      <button id="removeCustom" type="button" disabled>Remove…</button>
+      <button id="refreshCustom" type="button">Refresh library</button>
+    </div>
+    <div id="removeConfirm">
+      <p id="removeQuestion"></p>
+      <button id="confirmRemove" type="button">Remove from library</button>
+      <button id="cancelRemove" type="button">Keep tool</button>
+    </div>
+    <p id="customStatus" role="status">Import a DXF or load a saved tool. Edit its name and pattern properties below, then update it or save a new copy. Library changes are saved immediately.</p>
+  </details>
+  <div id="filters">
+    <input id="search" type="search" placeholder="Search presets" aria-label="Search presets">
+    <select id="category" aria-label="Preset category">
+      <option value="">All categories</option><option>Grids</option><option>Slots</option>
+      <option>Meshes</option><option>Radial</option><option>Gradient</option>
+    </select>
+  </div>
+  <p id="editorHelp">Choose a preset, then adjust its dimensions below.</p>
   <div id="gallery"></div>
   <script>
     // Scene renderer — keep in sync with resources/tool_selected/index.html.
@@ -104,11 +172,38 @@
             cx: tx(shape.cx), cy: ty(shape.cy), r: Math.max(shape.r * scale, 0.6),
             fill: COLORS.background, stroke: cutColor, 'stroke-width': 1.6,
           }));
+        } else if (shape.t === 'curves') {
+          const xy = p => `${tx(p[0])},${ty(p[1])}`;
+          const d = shape.contours.map(contour => {
+            let path = '';
+            contour.forEach((curve, index) => {
+              if (curve.type === 'circle') {
+                const [cx, cy] = curve.center, r = curve.radius, sr = r * scale;
+                path += `M${xy([cx+r, cy])} A${sr},${sr} 0 1 0 ${xy([cx-r, cy])} A${sr},${sr} 0 1 0 ${xy([cx+r, cy])} `;
+              } else {
+                if (index === 0) path += `M${xy(curve.start)} `;
+                if (curve.type === 'line') path += `L${xy(curve.end)} `;
+                else {
+                  const [cx, cy] = curve.center;
+                  const x = curve.start[0]-cx, y = curve.start[1]-cy;
+                  const c = Math.cos(curve.sweep), s = Math.sin(curve.sweep);
+                  const end = [cx+x*c-y*s, cy+x*s+y*c];
+                  const r = curve.radius * scale;
+                  path += `A${r},${r} 0 ${Math.abs(curve.sweep) > Math.PI ? 1 : 0} ${curve.sweep > 0 ? 0 : 1} ${xy(end)} `;
+                }
+              }
+            });
+            return path + 'Z';
+          }).join(' ');
+          svg.appendChild(el('path', {d, fill: COLORS.background, stroke: cutColor,
+            'fill-rule': 'evenodd', 'stroke-width': 1.6, 'stroke-linejoin': 'round'}));
         } else if (shape.t === 'poly') {
-          const points = shape.pts
-            .map((p) => `${tx(p[0]).toFixed(2)},${ty(p[1]).toFixed(2)}`).join(' ');
-          svg.appendChild(el('polygon', {
-            points, fill: COLORS.background, stroke: cutColor,
+          const rings = [shape.pts, ...(shape.holes || [])];
+          const d = rings.map(ring => ring.map((p, i) =>
+            `${i ? 'L' : 'M'}${tx(p[0]).toFixed(2)},${ty(p[1]).toFixed(2)}`
+          ).join(' ') + ' Z').join(' ');
+          svg.appendChild(el('path', {
+            d, fill: COLORS.background, stroke: cutColor, 'fill-rule': 'evenodd',
             'stroke-width': 1.6, 'stroke-linejoin': 'round',
           }));
         }
@@ -182,19 +277,50 @@
     const CATEGORY_ORDER = ['Grids', 'Slots', 'Meshes', 'Radial', 'Gradient'];
     let selectedName = '';
     let galleryItems = [];
-    document.getElementById('tool').addEventListener('click', () => send('openToolEditor'));
+    let editorMode = false;
+    // Gallery defaults are reference examples. Only the selected thumbnail
+    // follows the live dimensions; switching presets restores the others.
+    let liveScene = null;
+    let liveSceneName = '';
+    let libraryId = null;
+    let libraryItems = [];
+    let pendingRemoveId = null;
+    const syncLibraryControls = () => {
+      const isCustom = selectedName === 'Custom DXF';
+      document.getElementById('saveCustom').disabled = !isCustom || !liveScene || liveScene.valid === false;
+      document.getElementById('updateCustom').disabled = !libraryId || document.getElementById('saveCustom').disabled;
+      document.getElementById('replaceCustom').disabled = !libraryId || !isCustom;
+      document.getElementById('removeCustom').disabled = !libraryId;
+      document.getElementById('savedTools').value = libraryId || '';
+      pendingRemoveId = null;
+      document.getElementById('removeConfirm').style.display = 'none';
+    };
+    document.getElementById('tool').addEventListener('click', () => {
+      if (!editorMode) send('openToolEditor');
+    });
     document.getElementById('back').addEventListener('click', () => send('closeToolEditor'));
-    const shortName = (name) => name.replace(' Pattern', '').replace(' Holes', '').replace(' Grid', '');
     const setActiveThumb = () => {
       document.querySelectorAll('.thumb').forEach((thumb) => {
         thumb.classList.toggle('active', thumb.dataset.name === selectedName);
+        thumb.setAttribute('aria-pressed', String(thumb.dataset.name === selectedName));
+        const item = galleryItems.find((entry) => entry.name === thumb.dataset.name);
+        const scene = thumb.dataset.name === liveSceneName ? liveScene : item && item.scene;
+        const svg = thumb.querySelector('svg');
+        if (svg && scene && thumb.renderedScene !== scene) {
+          renderScene(svg, scene, 210, 96);
+          thumb.renderedScene = scene;
+        }
       });
     };
     const renderGallery = () => {
       const gallery = document.getElementById('gallery');
       gallery.innerHTML = '';
+      const query = (document.getElementById('search').value || '').trim().toLowerCase();
+      const categoryFilter = document.getElementById('category').value || '';
       const byCategory = {};
       galleryItems.forEach((item) => {
+        if (query && !(item.name + ' ' + item.category).toLowerCase().includes(query)) return;
+        if (categoryFilter && item.category !== categoryFilter) return;
         (byCategory[item.category] = byCategory[item.category] || []).push(item);
       });
       const categories = CATEGORY_ORDER.filter((c) => byCategory[c]).concat(
@@ -211,36 +337,74 @@
           button.dataset.name = item.name;
           button.title = item.name;
           const svg = document.createElementNS(SVG_NS, 'svg');
-          svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+          svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
           button.appendChild(svg);
           const span = document.createElement('span');
-          span.textContent = shortName(item.name);
+          span.textContent = item.name;
           button.appendChild(span);
           renderScene(svg, item.scene, 210, 96);
+          button.renderedScene = item.scene;
           button.addEventListener('click', () => send('selectModifier', { name: item.name }));
           gallery.appendChild(button);
         });
       });
+      if (!categories.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No matching presets. Clear the search or change category.';
+        gallery.appendChild(empty);
+      }
       setActiveThumb();
     };
+    document.getElementById('search').addEventListener('input', renderGallery);
+    document.getElementById('category').addEventListener('change', renderGallery);
+    document.addEventListener('keydown', (event) => {
+      if (editorMode && event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); send('closeToolEditor');
+      }
+    });
     window.fusionJavaScriptHandler = {
       handle: function (action, data) {
         try {
           if (action === 'updateTool') {
             const value = JSON.parse(data);
             selectedName = value.name;
+            liveSceneName = value.name;
+            liveScene = value.scene;
+            libraryId = value.libraryId || null;
+            syncLibraryControls();
             renderScene(document.getElementById('card'), value.scene, 320, 176);
             const invalid = value.scene && value.scene.valid === false;
             const label = document.getElementById('cardLabel');
             label.classList.toggle('invalid', invalid);
             document.getElementById('name').textContent =
-              invalid && value.scene.message ? value.scene.message : value.name;
+              invalid && value.scene.message ? value.scene.message : (value.displayName || value.name);
             document.getElementById('hint').style.display = invalid ? 'none' : 'inline';
-            const editor = value.mode === 'editor';
-            document.getElementById('tool').style.display = editor ? 'none' : 'block';
-            document.getElementById('back').style.display = editor ? 'block' : 'none';
-            document.getElementById('gallery').style.display = editor ? 'grid' : 'none';
+            editorMode = value.mode === 'editor';
+            document.body.classList.toggle('editor', editorMode);
+            document.getElementById('tool').style.display = 'block';
+            document.getElementById('back').style.display = editorMode ? 'block' : 'none';
+            document.getElementById('gallery').style.display = editorMode ? 'grid' : 'none';
+            document.getElementById('hint').textContent = editorMode ? 'Selected' : 'Click to edit';
             setActiveThumb();
+          } else if (action === 'customLibrary') {
+            const value = JSON.parse(data);
+            libraryItems = value.items || [];
+            libraryId = value.selectedId || null;
+            const select = document.getElementById('savedTools');
+            select.innerHTML = '';
+            const placeholder = document.createElement('option');
+            placeholder.value = ''; placeholder.textContent = 'Load saved tool…';
+            select.appendChild(placeholder);
+            (value.items || []).forEach(item => {
+              const option = document.createElement('option');
+              option.value = item.id;
+              option.textContent = libraryItems.filter(other => other.name === item.name).length > 1
+                ? `${item.name} · ${item.id.slice(0, 6)}` : item.name;
+              select.appendChild(option);
+            });
+            if (value.message) document.getElementById('customStatus').textContent = value.message;
+            syncLibraryControls();
           } else if (action === 'updateGallery') {
             const value = JSON.parse(data);
             selectedName = value.selected || selectedName;
@@ -255,6 +419,37 @@
       }
     };
     window.addEventListener('load', () => send('ready'));
+    document.getElementById('importDXF').addEventListener('click', () => send('importDXF'));
+    document.getElementById('saveCustom').addEventListener('click', () => send('saveCustomTool'));
+    document.getElementById('updateCustom').addEventListener('click', () => {
+      if (libraryId) send('updateCustomTool', {id: libraryId});
+    });
+    document.getElementById('replaceCustom').addEventListener('click', () => {
+      if (libraryId) send('replaceCustomDXF', {id: libraryId});
+    });
+    document.getElementById('refreshCustom').addEventListener('click', () => send('refreshCustomLibrary'));
+    document.getElementById('removeCustom').addEventListener('click', () => {
+      const tool = libraryItems.find(item => item.id === libraryId);
+      if (!tool) return;
+      pendingRemoveId = tool.id;
+      document.getElementById('removeQuestion').textContent = `Remove “${tool.name}” from the library? Existing patterns and the current tool will remain.`;
+      document.getElementById('removeConfirm').style.display = 'block';
+    });
+    document.getElementById('cancelRemove').addEventListener('click', syncLibraryControls);
+    document.getElementById('confirmRemove').addEventListener('click', () => {
+      if (!pendingRemoveId) return;
+      const id = pendingRemoveId;
+      syncLibraryControls();
+      send('removeCustomTool', {id});
+    });
+    document.getElementById('customTools').addEventListener('toggle', event => {
+      document.body.classList.toggle('library', event.target.open);
+    });
+    document.getElementById('savedTools').addEventListener('change', event => {
+      const id = event.target.value;
+      syncLibraryControls();
+      if (id) send('loadCustomTool', {id});
+    });
   </script>
 </body>
 </html>

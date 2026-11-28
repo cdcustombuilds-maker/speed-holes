@@ -3,6 +3,7 @@
 import math
 
 from lib.spec_clipping import regular_polygon_points
+from lib.cutter_geometry import emit_polygon
 from modifiers.presets.descriptor import InputDef, Preset
 
 
@@ -19,7 +20,7 @@ def generate_specs(frame, params):
     radius = params['hex_width'] / math.sqrt(3.0)
     for (cx, cy), _row, _column in frame.grid_centers(cell, cell, False):
         points = regular_polygon_points(cx, cy, radius, 6, frame.tool_angle + math.pi / 6.0)
-        if frame.emit({'type': 'polygon', 'points': points}, points):
+        if emit_polygon(frame, params, points):
             return
 
 
@@ -27,7 +28,7 @@ PRESET = Preset(
     name='Hexagon Hole Grid',
     slug='hex_grid',
     category='Grids',
-    inputs=('cell_size', 'tool_rotation', 'hex_width'),
+    inputs=('fillet_radius', 'cell_size', 'tool_rotation', 'hex_width'),
     generate_specs=generate_specs,
     validate=validate,
     input_defs=(

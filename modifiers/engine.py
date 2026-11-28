@@ -10,21 +10,10 @@ import math
 import adsk.core
 import adsk.fusion
 
-from lib.geometry_helpers import (
-    face_outline_in_sketch,
-    offset_polygon_by_area,
-    point_in_prepared_face_region,
-    point_in_face_region,
-    point_in_bounds,
-    point_in_polygon,
-    polygon_area,
-    prepare_face_region,
-)
-from lib.spec_clipping import (
-    clip_polygon_to_bounds,
-    inside_ratio,
-    points_cross_bounds,
-)
+from lib.cutter_geometry import Outline, minimum_web, polygon_contour
+from lib.geometry_helpers import clearance_pieces, _loop_points_in_sketch
+from lib.spatial_index import BoundsIndex
+from lib.spec_clipping import polygon_area
 from modifiers.base_modifier import BaseModifier
 from modifiers.presets import SHARED_INPUT_DEFS
 from modifiers.presets._shared import validate_shared_params
@@ -32,6 +21,8 @@ from modifiers.presets._shared import validate_shared_params
 
 def create_input_from_def(command_inputs, definition):
     """Create one Fusion command input from an InputDef."""
+    if definition.kind == 'string':
+        return command_inputs.addStringValueInput(definition.id, definition.label, definition.default)
     if definition.kind == 'value':
         return command_inputs.addValueInput(
             definition.id,
@@ -45,6 +36,23 @@ def create_input_from_def(command_inputs, definition):
             value = not value
         return command_inputs.addBoolValueInput(definition.id, definition.label, True, '', value)
     if definition.kind == 'int_spinner':
+        if definition.input_style == 'slider':
+            slider = command_inputs.addIntegerSliderCommandInput(
+                definition.id,
+                definition.label,
+                definition.min_value,
+                definition.max_value,
+            )
+            slider.valueOne = int(definition.default)
+            slider.setText(
+                '{}%'.format(definition.min_value),
+                '{}%'.format(definition.max_value),
+            )
+            slider.tooltip = (
+                'Keep partial cut fragments only when they retain at least this '
+                'percentage of the original opening area.'
+            )
+            return slider
         return command_inputs.addIntegerSpinnerCommandInput(
             definition.id,
             definition.label,
@@ -63,16 +71,19 @@ def create_input_from_def(command_inputs, definition):
     raise ValueError('Unknown input kind {!r}.'.format(definition.kind))
 
 
-def read_input_from_def(command_inputs, definition):
+def read_input_from_def(command_inputs, definition, item=None):
     """Read one InputDef's current value in persisted/param semantics."""
-    item = command_inputs.itemById(definition.id)
+    if item is None:
+        item = command_inputs.itemById(definition.id)
+    if definition.kind == 'string':
+        return item.value
     if definition.kind == 'value':
         return item.value
     if definition.kind == 'bool':
         value = bool(item.value)
         return (not value) if definition.invert_persisted else value
     if definition.kind == 'int_spinner':
-        return item.value
+        return item.valueOne if definition.input_style == 'slider' else item.value
     if definition.kind == 'dropdown':
         selected = item.selectedItem
         return selected.name if selected else definition.default
@@ -81,9 +92,9 @@ def read_input_from_def(command_inputs, definition):
 
 class PatternEngineModifier(BaseModifier):
     name = 'Pattern Engine'
-    warning_holes = 500
-    maximum_holes = 1500
-    preview_hole_limit = 500
+    def preview_block_reason(self, count, complexity, manual=False):
+        # Full model previews are explicitly unbounded; progress remains cancellable.
+        return None
 
     def create_inputs(self, command_inputs, groups=None):
         """Create shared inputs; ``groups`` maps InputDef.group ids to the
@@ -132,94 +143,35 @@ class PatternEngineModifier(BaseModifier):
             else 0.0
         )
 
-    def _prepare_pattern_region(self, region, params, margin=None):
-        if not region or params.get('borderless'):
-            return None
-        if margin is None:
-            margin = params.get('edge_margin', 0.0)
-        return prepare_face_region(
-            region,
-            margin,
-            self._internal_margin(params),
-            max(params.get('cell_size', 1.0), margin, self._internal_margin(params), 1.0),
-        )
+    def _keepout_pieces(self, context, sketch, params):
+        def project(point):
+            local = sketch.modelToSketchSpace(point)
+            if abs(local.z) > 1e-4:
+                raise ValueError('Keep-out references must lie on the pattern plane.')
+            return (local.x, local.y)
 
-    def _point_in_pattern_region(self, point, region, margin, params):
-        if region and 'bucket_size' in region:
-            return point_in_prepared_face_region(
-                point,
-                region,
-                params.get('internal_borders', True),
-            )
-        return point_in_face_region(
-            point,
-            region,
-            margin,
-            self._internal_margin(params),
-            params.get('internal_borders', True),
-        )
-
-    def _partial_points_in_region(self, points, region, margin, params):
-        return [
-            point for point in points
-            if self._point_in_pattern_region(point, region, margin, params)
-        ]
-
-    def _inside_region_ratio(self, points, region, margin, params):
-        if not points:
-            return 0.0
-        inside = sum(
-            1 for point in points
-            if self._point_in_pattern_region(point, region, margin, params)
-        )
-        return inside / len(points)
-
-    def _accepted_spec(self, spec, points, bounds, working, params, region=None,
-                       keep_full_partial=False):
-        """Accept, reject, or clip one candidate opening.
-
-        ``keep_full_partial`` keeps the whole opening (instead of a clipped
-        sample polygon) when it partially crosses a fallback rectangular
-        region — the honeycomb preset's historical behaviour.
-        """
-        margin = 0.0 if params['borderless'] else params['edge_margin']
-        if region and not params['borderless']:
-            complete = all(
-                self._point_in_pattern_region(point, region, margin, params)
-                for point in points
-            )
-        else:
-            complete = all(point_in_bounds(point, bounds) for point in points)
-        crosses_working = points_cross_bounds(points, working)
-        if complete:
-            if params['borderless'] and not crosses_working:
-                return None
-            return spec
-        if not params.get('allow_partial_cuts'):
-            return None
-        if not points_cross_bounds(points, bounds) or not crosses_working:
-            return None
-        minimum_ratio = params.get('fill_small_holes', 0) / 100.0
-        ratio = (
-            self._inside_region_ratio(points, region, margin, params)
-            if region and not params['borderless']
-            else inside_ratio(points, bounds)
-        )
-        if region and not params['borderless'] and not region.get('fallback'):
-            return spec if ratio > 0 else None
-        if ratio < minimum_ratio:
-            return None
-        if region and not params['borderless']:
-            if keep_full_partial:
-                return spec
-            clipped = self._partial_points_in_region(points, region, margin, params)
-            if len(clipped) < 3:
-                return None
-            return {'type': 'polygon', 'points': clipped}
-        clipped = clip_polygon_to_bounds(points, bounds)
-        if len(clipped) < 3:
-            return None
-        return {'type': 'polygon', 'points': clipped}
+        pieces = []
+        for edge in context.get('bend_edges', []):
+            if not adsk.core.Line3D.cast(edge.geometry):
+                raise ValueError('Select a straight bend edge.')
+            ends = [project(edge.startVertex.geometry), project(edge.endVertex.geometry)]
+            pieces.extend(clearance_pieces(ends, params['bend_clearance']))
+        for entity in context.get('fasteners', []):
+            edge = adsk.fusion.BRepEdge.cast(entity)
+            radius = params['fastener_clearance']
+            if edge:
+                circle = adsk.core.Circle3D.cast(edge.geometry)
+                if not circle:
+                    raise ValueError('Select a complete circular fastener edge or a centre point.')
+                normal = sketch.xDirection.crossProduct(sketch.yDirection)
+                if not normal.isParallelTo(circle.normal):
+                    raise ValueError('Fastener circles must be parallel to the pattern plane.')
+                point = project(circle.center)
+                radius += circle.radius
+            else:
+                point = project(self._entity_point(entity))
+            pieces.extend(clearance_pieces([point], radius, circle_sides=64))
+        return pieces
 
     @staticmethod
     def _entity_point(entity):
@@ -236,100 +188,17 @@ class PatternEngineModifier(BaseModifier):
 
     @staticmethod
     def _profile_center(profile):
-        box = profile.boundingBox
-        return (
-            (box.minPoint.x + box.maxPoint.x) * 0.5,
-            (box.minPoint.y + box.maxPoint.y) * 0.5,
-        )
-
-    @staticmethod
-    def _profile_size(profile):
-        box = profile.boundingBox
-        return (
-            abs(box.maxPoint.x - box.minPoint.x),
-            abs(box.maxPoint.y - box.minPoint.y),
-        )
-
-    @staticmethod
-    def _shape_bounds(points):
-        return (
-            min(point[0] for point in points),
-            min(point[1] for point in points),
-            max(point[0] for point in points),
-            max(point[1] for point in points),
-        )
-
-    @staticmethod
-    def _shape_size(shape_bounds):
-        return (
-            abs(shape_bounds[2] - shape_bounds[0]),
-            abs(shape_bounds[3] - shape_bounds[1]),
-        )
+        # Unlike a bounding-box centre or centroid, this point is inside even
+        # a crescent or concave fragment. Profile.face is in sketch space.
+        face = profile.face
+        if not face:
+            raise RuntimeError('Fusion could not inspect a cutting profile.')
+        point = face.pointOnFace
+        return point.x, point.y
 
     @staticmethod
     def _shape_area(points):
         return abs(polygon_area(points))
-
-    @staticmethod
-    def _profile_area(profile):
-        try:
-            properties = profile.areaProperties()
-            if properties:
-                return properties.area
-        except Exception:
-            pass
-        return 0.0
-
-    def _matching_cut_shape(self, center, cut_shapes):
-        if not cut_shapes:
-            return None
-        for shape in cut_shapes:
-            if point_in_polygon(center, shape):
-                return shape
-        return None
-
-    def _profile_size_matches_shape(self, profile, shape, boundary_region=None):
-        profile_width, profile_height = self._profile_size(profile)
-        if boundary_region:
-            boundary_width, boundary_height = self._shape_size(boundary_region['bounds'])
-            if (
-                profile_width < boundary_width * 0.8
-                or profile_height < boundary_height * 0.8
-            ):
-                return True
-        shape_width, shape_height = self._shape_size(self._shape_bounds(shape))
-        width_limit = max(shape_width * 1.2, shape_width + 1.0e-4)
-        height_limit = max(shape_height * 1.2, shape_height + 1.0e-4)
-        return profile_width <= width_limit and profile_height <= height_limit
-
-    def _profile_area_ratio_ok(self, profile, shape, params, boundary_region=None):
-        minimum_ratio = params.get('fill_small_holes', 0) / 100.0
-        if not boundary_region or minimum_ratio <= 0:
-            return True
-        profile_width, profile_height = self._profile_size(profile)
-        shape_width, shape_height = self._shape_size(self._shape_bounds(shape))
-        if (
-            profile_width >= shape_width * 0.98
-            and profile_height >= shape_height * 0.98
-        ):
-            return True
-        shape_area = self._shape_area(shape)
-        if shape_area <= 1.0e-9:
-            return True
-        profile_area = self._profile_area(profile)
-        if profile_area <= 1.0e-9:
-            return False
-        return profile_area / shape_area >= minimum_ratio
-
-    def _profile_matches_cut_shape(self, profile, center, cut_shapes, params, boundary_region=None):
-        if not cut_shapes:
-            return True
-        shape = self._matching_cut_shape(center, cut_shapes)
-        if not shape:
-            return False
-        if not self._profile_size_matches_shape(profile, shape, boundary_region):
-            return False
-        return self._profile_area_ratio_ok(profile, shape, params, boundary_region)
 
     @staticmethod
     def _draw_polyline(sketch, points):
@@ -369,138 +238,96 @@ class PatternEngineModifier(BaseModifier):
         except Exception:
             pass
 
-    def _add_partial_boundary(self, sketch, context, params, face_region=None):
-        if params['borderless'] or not params.get('allow_partial_cuts'):
-            return None
-        region = face_region or face_outline_in_sketch(context['face'], sketch)
-        if region.get('fallback'):
-            return None
-        outer = offset_polygon_by_area(region['outer'], params['edge_margin'], expand=False)
-        if len(outer) < 3:
-            return None
-        self._draw_polyline(sketch, outer)
-        holes = []
-        if params.get('internal_borders', True):
-            internal_margin = params.get('internal_border_margin', 0.0)
-            for hole in region.get('holes', []):
-                hole_offset = offset_polygon_by_area(hole, internal_margin, expand=True)
-                if len(hole_offset) >= 3:
-                    holes.append(hole_offset)
-                    self._draw_polyline(sketch, hole_offset)
-        return {'outer': outer, 'holes': holes, 'bounds': region['bounds'], 'fallback': False}
+    def _draw_partial_boundary(self, sketch, boundary, context):
+        if boundary:
+            for loop in boundary['drawing_loops']:
+                if context.get('progress'):
+                    context['progress']('Drawing partial-cut boundaries...', 70)
+                self._draw_polyline(sketch, loop)
+        return boundary
 
-    def _cut_profiles(
-        self,
-        sketch,
-        context,
-        params,
-        cut_shapes=None,
-        boundary_region=None,
-        face_region=None,
-        prepared_region=None,
-    ):
+    def _solved_profiles(self, sketch, context, params, plan):
+        outlines = plan['outlines']
+        index = BoundsIndex([shape.bounds for shape in outlines])
         profiles = adsk.core.ObjectCollection.create()
-        if params['borderless']:
-            for index in range(sketch.profiles.count):
-                profiles.add(sketch.profiles.item(index))
-            return profiles
-
-        region = boundary_region or face_region or face_outline_in_sketch(
-            context['face'],
-            sketch,
-        )
-        if boundary_region:
-            region_for_checks = prepare_face_region(
-                boundary_region,
-                0.0,
-                0.0,
-                max(params.get('cell_size', 1.0), 1.0),
-            )
-        else:
-            region_for_checks = prepared_region or self._prepare_pattern_region(
-                region,
-                params,
-                params['edge_margin'],
-            )
-        margin = params['edge_margin']
-        for index in range(sketch.profiles.count):
-            profile = sketch.profiles.item(index)
-            center = self._profile_center(profile)
-            in_boundary = (
-                point_in_prepared_face_region(center, region_for_checks, True)
-                if boundary_region
-                else self._point_in_pattern_region(center, region_for_checks, margin, params)
-            )
-            in_shape = self._profile_matches_cut_shape(
-                profile, center, cut_shapes, params, boundary_region
-            )
-            if in_boundary and in_shape:
-                profiles.add(profile)
-        return profiles
+        progress = context.get('progress', lambda *_: None)
+        area_sum = 0.
+        kept = []
+        partial = plan['boundary'] is not None
+        threshold = params.get('fill_small_holes', 0)/100 if partial and not params['borderless'] else 0
+        areas = [self._spec_area(spec) for spec in plan['specs']]
+        for i in range(sketch.profiles.count):
+            if i % 50 == 0:
+                progress('Checking cutting profiles...', 85)
+            profile = sketch.profiles.item(i)
+            point = self._profile_center(profile)
+            if partial and not plan['usable'].contains(point):
+                continue
+            owner = next((j for j in index.at_point(point) if outlines[j].contains(point)), None)
+            if owner is None:
+                continue
+            area = profile.areaProperties(adsk.fusion.CalculationAccuracy.HighCalculationAccuracy).area
+            if area < (threshold-1e-7)*areas[owner]:
+                continue
+            profiles.add(profile)
+            shape = outlines[owner]
+            if partial and plan['usable'].relation(shape) == 'partial':
+                shape = self._profile_outline(profile)
+            kept.append(shape)
+            area_sum += plan['material'].covered_area(shape, area) if params['borderless'] else area
+        gross = plan['gross_area']
+        gap = minimum_web(kept) if partial else plan['min_web']
+        stats = {'min_web': gap, 'open_percent': 100*area_sum/gross}
+        return profiles, stats
 
     @staticmethod
-    def _point_tuple(point):
-        return (point.x, point.y, point.z)
+    def _profile_outline(profile):
+        # The temporary profile face is already expressed in sketch coordinates.
+        class SketchCoordinates:
+            modelToSketchSpace = staticmethod(lambda p: p)
+        contours = []
+        loops = profile.face.loops
+        for i in range(loops.count):
+            points = _loop_points_in_sketch(loops.item(i), SketchCoordinates, .0005)
+            if len(points) < 4 or math.dist(points[0], points[-1]) > 1e-5:
+                raise ValueError('Fusion could not measure a closed partial-cut profile.')
+            contours.append(polygon_contour(points[:-1]))
+        return Outline(contours)
 
     @staticmethod
-    def _vector_tuple(vector):
-        return (vector.x, vector.y, vector.z)
+    def _outward(face):
+        ok, normal = face.evaluator.getNormalAtPoint(face.pointOnFace)
+        if not ok:
+            raise ValueError('Fusion could not determine the material side of the selected wall.')
+        normal.normalize()
+        return normal
 
-    @staticmethod
-    def _dot(left, right):
-        return left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    def _wall_thickness(self, face):
+        native = face.nativeObject or face
+        body = native.body
+        if body.isSheetMetal:
+            rule = body.parentComponent.activeSheetMetalRule
+            if rule and rule.thickness.value > 0:
+                return rule.thickness.value
 
-    @staticmethod
-    def _unit(vector):
-        length = math.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
-        if length <= 1.0e-9:
-            return None
-        return (vector[0] / length, vector[1] / length, vector[2] / length)
-
-    def _local_wall_cut_distance(self, context):
-        selected = context['face']
-        selected_plane = adsk.core.Plane.cast(selected.geometry)
-        if not selected_plane:
-            raise RuntimeError('Selected wall cut depth requires a planar face.')
-
-        selected_normal = self._unit(self._vector_tuple(selected_plane.normal))
-        if not selected_normal:
-            raise RuntimeError('Fusion could not read the selected face normal.')
-        selected_point = self._point_tuple(selected.pointOnFace)
-        selected_token = selected.entityToken
-
-        distances = []
-        body = context.get('body') or selected.body
-        for index in range(body.faces.count):
-            candidate = body.faces.item(index)
-            if candidate.entityToken == selected_token:
-                continue
-            candidate_plane = adsk.core.Plane.cast(candidate.geometry)
-            if not candidate_plane:
-                continue
-            candidate_normal = self._unit(self._vector_tuple(candidate_plane.normal))
-            if not candidate_normal:
-                continue
-            if abs(abs(self._dot(selected_normal, candidate_normal)) - 1.0) > 1.0e-4:
-                continue
-            candidate_point = self._point_tuple(candidate.pointOnFace)
-            delta = (
-                candidate_point[0] - selected_point[0],
-                candidate_point[1] - selected_point[1],
-                candidate_point[2] - selected_point[2],
-            )
-            distance = abs(self._dot(delta, selected_normal))
-            if distance > 1.0e-5:
-                distances.append(distance)
-
-        if not distances:
-            raise RuntimeError(
-                'Could not estimate the selected wall thickness. Choose Through All '
-                'if this body should be cut through completely.'
-            )
-        thickness = min(distances)
-        overcut = max(min(thickness * 0.25, 0.05), 0.02)
-        return thickness + overcut
+        origin = native.pointOnFace
+        inward = self._outward(native)
+        inward.scaleBy(-1)
+        hits = adsk.core.ObjectCollection.create()
+        faces = body.parentComponent.findBRepUsingRay(
+            origin, inward, adsk.fusion.BRepEntityTypes.BRepFaceEntityType, -1, False, hits)
+        exits = []
+        for i in range(faces.count):
+            other = faces.item(i)
+            if other.body == body and other != native:
+                distance = origin.vectorTo(hits.item(i)).dotProduct(inward)
+                if distance > 1e-6:
+                    exits.append((distance, other))
+        if exits:
+            distance, other = min(exits, key=lambda hit: hit[0])
+            if adsk.core.Plane.cast(other.geometry) and self._outward(other).dotProduct(inward) > .99999:
+                return distance
+        raise ValueError('No parallel back wall at the selected face. Choose To selected face or Through All.')
 
     @staticmethod
     def _create_cut_input(extrudes, profiles, participants):
@@ -541,25 +368,22 @@ class PatternEngineModifier(BaseModifier):
         return extrudes.add(extrude_input)
 
     def _add_selected_wall_cut(self, extrudes, profiles, context, participants):
-        distance = self._local_wall_cut_distance(context)
-        errors = []
-        for direction in (
-            adsk.fusion.ExtentDirections.NegativeExtentDirection,
-            adsk.fusion.ExtentDirections.PositiveExtentDirection,
-        ):
-            extrude_input = self._create_cut_input(extrudes, profiles, participants)
-            self._set_distance_extent(extrude_input, distance, direction)
-            try:
-                feature = extrudes.add(extrude_input)
-                if feature:
-                    return feature
-            except RuntimeError as error:
-                errors.append(str(error))
-        raise RuntimeError(
-            'Fusion could not cut through the selected wall thickness. '
-            'Try the Through All cut depth if this is not a folded sheet-metal area. '
-            + (' '.join(errors) if errors else '')
-        )
+        faces = context.get('faces') or [context['face']]
+        outward = self._outward(faces[0])
+        thickness = self._wall_thickness(faces[0])
+        for face in faces[1:]:
+            if (self._outward(face).dotProduct(outward) < .99999
+                    or abs(self._wall_thickness(face)-thickness) > 1e-5):
+                raise ValueError('Selected walls have different thicknesses or material sides. Use separate patterns.')
+        sketch = profiles.item(0).parentSketch
+        normal = sketch.xDirection.crossProduct(sketch.yDirection)
+        directions = adsk.fusion.ExtentDirections
+        direction = (directions.NegativeExtentDirection if normal.dotProduct(outward) > 0
+                     else directions.PositiveExtentDirection)
+        extrude_input = self._create_cut_input(extrudes, profiles, participants)
+        self._set_distance_extent(extrude_input, thickness, direction)
+        context['wall_thickness'] = thickness
+        return extrudes.add(extrude_input)
 
     def _add_to_face_cut(self, extrudes, profiles, context, participants):
         face = context.get('cut_extent_face')

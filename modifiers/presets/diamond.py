@@ -1,6 +1,7 @@
 """Diamond mesh preset."""
 
 from lib.spec_clipping import rotate_point
+from lib.cutter_geometry import emit_polygon
 from modifiers.presets.descriptor import InputDef, Preset
 
 
@@ -17,7 +18,7 @@ def generate_specs(frame, params):
     local = [(0, height * 0.5), (width * 0.5, 0), (0, -height * 0.5), (-width * 0.5, 0)]
     for (cx, cy), _row, _column in frame.grid_centers(pitch_x, pitch_y, False):
         points = [rotate_point(cx + x, cy + y, cx, cy, frame.tool_angle) for x, y in local]
-        if frame.emit({'type': 'polygon', 'points': points}, points):
+        if emit_polygon(frame, params, points):
             return
 
 
@@ -31,7 +32,7 @@ PRESET = Preset(
     name='Diamond Mesh',
     slug='diamond',
     category='Meshes',
-    inputs=('web_thickness', 'tool_rotation', 'diamond_width', 'diamond_height'),
+    inputs=('fillet_radius', 'web_thickness', 'tool_rotation', 'diamond_width', 'diamond_height'),
     generate_specs=generate_specs,
     validate=validate,
     input_defs=(

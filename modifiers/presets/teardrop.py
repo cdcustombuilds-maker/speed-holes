@@ -1,5 +1,6 @@
 """Teardrop hole preset: classic hot-rod speed holes."""
 
+from lib.cutter_geometry import curved_spec, spec_contours
 from modifiers.presets.descriptor import InputDef, Preset
 from modifiers.presets._shared import sample_teardrop
 
@@ -25,7 +26,13 @@ def generate_specs(frame, params):
             'length': length,
             'angle': frame.tool_angle,
         }
-        if frame.emit(spec, sample_teardrop(cx, cy, radius, length, frame.tool_angle)):
+        tip_radius = params.get('fillet_radius', 0)
+        if tip_radius:
+            spec = curved_spec(spec_contours(spec, tip_radius)[0])
+            points = spec['points']
+        else:
+            points = sample_teardrop(cx, cy, radius, length, frame.tool_angle)
+        if frame.emit(spec, points):
             return
 
 
@@ -33,7 +40,7 @@ PRESET = Preset(
     name='Teardrop Holes',
     slug='teardrop',
     category='Grids',
-    inputs=('cell_size', 'tool_rotation', 'hole_diameter', 'teardrop_length'),
+    inputs=('fillet_radius', 'cell_size', 'tool_rotation', 'hole_diameter', 'teardrop_length'),
     generate_specs=generate_specs,
     validate=validate,
     input_defs=(

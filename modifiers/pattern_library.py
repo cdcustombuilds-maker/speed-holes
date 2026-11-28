@@ -5,8 +5,10 @@ import math
 import adsk.core
 import adsk.fusion
 
+from lib.cutter_geometry import Outline, TOL, minimum_web, spec_contours
+from lib.material_mask import MaterialMask
 from lib.geometry_helpers import (
-    face_outline_in_sketch,
+    faces_outline_in_sketch,
     inset_bounds,
     model_bounding_boxes_in_sketch,
 )
@@ -22,12 +24,6 @@ from modifiers.presets import (
     TOOL_INPUT_IDS,
     Frame,
     preset_for,
-)
-from modifiers.presets._shared import (
-    sample_circle,
-    sample_rounded_rect,
-    sample_slot,
-    sample_teardrop,
 )
 
 
@@ -61,7 +57,9 @@ class PatternLibraryModifier(PatternEngineModifier):
             preset.validate(params)
 
     def _frame(self, context, params, sketch, face_region=None):
-        face_region = face_region or face_outline_in_sketch(context['face'], sketch)
+        face_region = face_region or faces_outline_in_sketch(
+            context.get('faces', [context['face']]), sketch
+        )
         if face_region.get('fallback'):
             context['app'].log(
                 'Speed Holes used rectangular face bounds because the selected face outline could not be sampled.'
@@ -105,40 +103,19 @@ class PatternLibraryModifier(PatternEngineModifier):
             angle += math.atan2(dy, dx)
         return bounds, working, origin_x, origin_y, angle, face_region
 
-    def _shape_specs(
-        self,
-        context,
-        params,
-        sketch,
-        stop_after=None,
-        face_region=None,
-        prepared_region=None,
-    ):
-        bounds, working, origin_x, origin_y, angle, region = self._frame(
-            context,
-            params,
-            sketch,
-            face_region,
-        )
-        if not params['borderless'] and prepared_region is None:
-            prepared_region = self._prepare_pattern_region(
-                region,
-                params,
-                params['edge_margin'],
-            )
-        region_for_checks = prepared_region or region
+    def _shape_specs(self, context, params, placement, usable):
+        bounds, working, origin_x, origin_y, angle, _ = placement
         preset = preset_for(params['modifier_name'])
 
         def accept(spec, sample):
-            return self._accepted_spec(
-                spec,
-                sample,
-                bounds,
-                working,
-                params,
-                region_for_checks,
-                keep_full_partial=preset.keep_full_partial,
-            )
+            outline = Outline(spec_contours(spec))
+            x, y, u, v = outline.bounds
+            if u < working[0] or x > working[2] or v < working[1] or y > working[3]:
+                return None
+            relation = usable.relation(outline)
+            if relation == 'inside' or (relation == 'partial' and params.get('allow_partial_cuts')):
+                return spec
+            return None
 
         frame = Frame(
             bounds,
@@ -148,33 +125,53 @@ class PatternLibraryModifier(PatternEngineModifier):
             angle,
             angle + params.get('tool_rotation', 0.0),
             accept,
-            stop_after,
-            candidate_limit=self.maximum_holes * 50,
         )
+        frame.checkpoint = context.get('progress')
         preset.generate_specs(frame, params)
         return frame.specs
 
-    def estimate_hole_count(self, context, params):
-        # A temporary, uncommitted sketch gives the same face coordinate system
-        # as generation. Deleting it leaves no timeline object behind.
+    def _build_plan(self, context, params, sketch, outline_only=False):
+        progress = context.get('progress', lambda *_: None)
+        progress('Reading face boundaries...', 5)
+        face_region = faces_outline_in_sketch(context.get('faces', [context['face']]), sketch)
+        material = MaterialMask(face_region['material_loops'])
+        placement = self._frame(context, params, sketch, face_region)
+        bounds = placement[0]
+        borderless = params['borderless']
+        if borderless:
+            x, y, u, v = bounds
+            base = MaterialMask([[(x,y), (u,y), (u,v), (x,v)]])
+        else:
+            base = material
+        progress('Preparing borders and keep-outs...', 10)
+        exclusions = self._keepout_pieces(context, sketch, params)
+        usable = base.inset(0 if borderless else params['edge_margin'],
+                            0 if borderless else self._internal_margin(params), exclusions,
+                            lambda: progress('Preparing borders and keep-outs...', 10))
+        progress('Calculating openings...', 15)
+        specs = self._shape_specs(context, params, placement, usable)
+        outlines = [Outline(spec_contours(spec)) for spec in specs]
+        gap = minimum_web(outlines, progress)
+        if gap is not None and gap <= TOL:
+            raise ValueError('Neighbouring cutters touch or overlap. Increase spacing or change tool size or rotation.')
+        split = params.get('allow_partial_cuts') and not outline_only
+        boundary = {'drawing_loops': usable.loops} if split else None
+        complexity = sum(self._spec_curve_count(spec) for spec in specs)
+        if split:
+            complexity += sum(len(loop) for loop in usable.loops)
+        return {'params': dict(params), 'transform': list(sketch.transform.asArray()),
+                'material': material, 'usable': usable, 'outlines': outlines, 'specs': specs,
+                'gross_area': sum(face.area for face in context.get('faces', [context['face']])),
+                'origin': context.get('pattern_origin_point'), 'min_web': gap,
+                'complexity': complexity, 'boundary': boundary, 'outline_only': outline_only}
+
+    def estimate_hole_count(self, context, params, outline_only=False):
+        # Store only Python data, local to this execution. No Fusion entities
+        # survive deleting the temporary sketch or a preview rollback.
         sketch = context['root_component'].sketches.addWithoutEdges(context['face'])
         try:
-            face_region = face_outline_in_sketch(context['face'], sketch)
-            prepared_region = self._prepare_pattern_region(
-                face_region,
-                params,
-                params['edge_margin'],
-            )
-            return len(
-                self._shape_specs(
-                    context,
-                    params,
-                    sketch,
-                    self.maximum_holes,
-                    face_region,
-                    prepared_region,
-                )
-            )
+            context['pattern_plan'] = self._build_plan(context, params, sketch, outline_only)
+            return len(context['pattern_plan']['specs'])
         finally:
             sketch.deleteMe()
 
@@ -269,7 +266,18 @@ class PatternLibraryModifier(PatternEngineModifier):
         )
 
     def _draw_spec(self, sketch, spec):
-        if spec['type'] == 'circle':
+        if spec['type'] == 'curves':
+            point = lambda p: adsk.core.Point3D.create(p[0], p[1], 0)
+            for contour in spec['contours']:
+                for curve in contour:
+                    if curve['type'] == 'circle':
+                        sketch.sketchCurves.sketchCircles.addByCenterRadius(point(curve['center']), curve['radius'])
+                    elif curve['type'] == 'arc':
+                        sketch.sketchCurves.sketchArcs.addByCenterStartSweep(
+                            point(curve['center']), point(curve['start']), curve['sweep'])
+                    else:
+                        sketch.sketchCurves.sketchLines.addByTwoPoints(point(curve['start']), point(curve['end']))
+        elif spec['type'] == 'circle':
             sketch.sketchCurves.sketchCircles.addByCenterRadius(
                 adsk.core.Point3D.create(spec['center'][0], spec['center'][1], 0),
                 spec['radius'],
@@ -282,34 +290,34 @@ class PatternLibraryModifier(PatternEngineModifier):
             self._draw_rounded_rect(sketch, spec)
         else:
             self._draw_polygon(sketch, spec['points'])
+            for hole in spec.get('holes', []):
+                self._draw_polygon(sketch, hole)
 
-    def _spec_points(self, spec):
+    @staticmethod
+    def _spec_curve_count(spec):
+        if spec['type'] == 'curves':
+            return sum(len(contour) for contour in spec['contours'])
+        return ({'circle': 1, 'slot': 4, 'teardrop': 3, 'rounded_rect': 8}.get(
+            spec['type'], len(spec.get('points', []))) + sum(len(hole) for hole in spec.get('holes', [])))
+
+    def _spec_area(self, spec):
+        """Use analytic cutter area for the retained-fragment percentage."""
+        if spec['type'] == 'curves':
+            return spec['area']
         if spec['type'] == 'circle':
-            center = spec['center']
-            return sample_circle(center[0], center[1], spec['radius'], 48)
+            return math.pi * spec['radius'] ** 2
         if spec['type'] == 'slot':
-            center = spec['center']
-            return sample_slot(
-                center[0], center[1], spec['length'], spec['width'], spec['angle']
-            )
-        if spec['type'] == 'teardrop':
-            center = spec['center']
-            return sample_teardrop(
-                center[0], center[1], spec['radius'], spec['length'], spec['angle']
-            )
+            return (spec['length'] - spec['width']) * spec['width'] + math.pi * (spec['width'] / 2) ** 2
         if spec['type'] == 'rounded_rect':
-            center = spec['center']
-            return sample_rounded_rect(
-                center[0],
-                center[1],
-                spec['width'],
-                spec['height'],
-                spec['radius'],
-                spec['angle'],
-            )
-        return spec['points']
+            return spec['width'] * spec['height'] - (4 - math.pi) * spec['radius'] ** 2
+        if spec['type'] == 'teardrop':
+            r = spec['radius']
+            d = spec['length'] - r
+            phi = math.acos(max(-1.0, min(1.0, r / d)))
+            return r * r * (math.pi - phi) + r * d * math.sin(phi)
+        return self._shape_area(spec['points']) - sum(self._shape_area(hole) for hole in spec.get('holes', []))
 
-    def generate(self, context, params):
+    def generate(self, context, params, outline_only=False):
         component = context['root_component']
         # addWithoutEdges is important: the normal add method projects the face
         # boundary, which would otherwise become an unintended cut profile.
@@ -318,34 +326,26 @@ class PatternLibraryModifier(PatternEngineModifier):
         short_name = preset.display_short_name()
         sketch.name = 'Speed Holes - {} Sketch'.format(short_name)
         try:
-            face_region = face_outline_in_sketch(context['face'], sketch)
-            prepared_region = self._prepare_pattern_region(
-                face_region,
-                params,
-                params['edge_margin'],
-            )
-            specs = self._shape_specs(
-                context,
-                params,
-                sketch,
-                self.maximum_holes,
-                face_region,
-                prepared_region,
-            )
+            progress = context.get('progress', lambda *_: None)
+            plan = context.pop('pattern_plan', None)
+            if (not plan or plan['params'] != params
+                    or plan.get('outline_only', False) != outline_only
+                    or plan['transform'] != list(sketch.transform.asArray())):
+                plan = self._build_plan(context, params, sketch, outline_only)
+            specs = plan['specs']
+            context['pattern_origin_point'] = plan['origin']
             if not specs:
                 raise ValueError('No openings fit inside the selected pattern area.')
-            if len(specs) > self.maximum_holes:
-                raise ValueError('The pattern exceeds the {} opening limit.'.format(self.maximum_holes))
             sketch.isComputeDeferred = True
             try:
-                for spec in specs:
+                for index, spec in enumerate(specs):
+                    if index % 25 == 0:
+                        progress('Drawing opening {} of {}...'.format(index + 1, len(specs)),
+                                 25 + int(40 * index / len(specs)))
                     self._draw_spec(sketch, spec)
-                boundary_region = self._add_partial_boundary(
-                    sketch,
-                    context,
-                    params,
-                    face_region,
-                )
+                progress('Building partial-cut boundaries...', 70)
+                if not outline_only:
+                    self._draw_partial_boundary(sketch, plan['boundary'], context)
                 self._draw_origin_marker(
                     sketch,
                     context.get('pattern_origin_point'),
@@ -353,25 +353,21 @@ class PatternLibraryModifier(PatternEngineModifier):
                 )
             finally:
                 sketch.isComputeDeferred = False
+            if outline_only:
+                sketch.isVisible = True
+                return {'sketch': sketch, 'hole_count': len(specs)}
+            progress('Solving cutting profiles...', 80)
             if sketch.profiles.count == 0:
                 raise RuntimeError('Fusion did not detect any closed cutting profiles.')
-            cut_shapes = [self._spec_points(spec) for spec in specs]
-            profiles = self._cut_profiles(
-                sketch,
-                context,
-                params,
-                cut_shapes,
-                boundary_region,
-                face_region,
-                prepared_region,
-            )
+            profiles, stats = self._solved_profiles(sketch, context, params, plan)
             if profiles.count == 0:
                 raise RuntimeError('Fusion did not detect any closed cutting profiles inside the selected face area.')
+            progress('Creating the cut...', 95)
             feature = self._add_cut_feature(component, profiles, context, params)
             if not feature:
                 raise RuntimeError('Fusion could not create the pattern cut.')
             feature.name = 'Speed Holes - {} Cut'.format(short_name)
-            return {'sketch': sketch, 'feature': feature, 'hole_count': len(specs)}
+            return {'sketch': sketch, 'feature': feature, 'hole_count': profiles.count, 'stats': stats}
         except Exception:
             if sketch and sketch.isValid:
                 sketch.deleteMe()
