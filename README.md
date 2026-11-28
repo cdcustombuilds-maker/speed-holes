@@ -6,17 +6,22 @@ one extrude-cut feature, with no STL or mesh operations.
 
 ## Install from GitHub
 
-1. Accept the repository invitation from the owner. You will need Git on your
-   computer. Sign in with the invited GitHub account if prompted during the clone.
-2. Open a terminal in a folder where you want to keep your Fusion add-ins, then run
+1. Accept the repository invitation and sign in to **GitHub Desktop** with the
+   invited GitHub account. [Download GitHub Desktop](https://desktop.github.com/download/)
+2. On this repository's GitHub page, click **Code > Open with GitHub Desktop**.
+   In **Local path**, set the last folder name to `Speed Holes` (with the space),
+   choose a location where you'll keep it, and click **Clone**.
+   [GitHub's cloning guide](https://docs.github.com/en/desktop/adding-and-cloning-repositories/cloning-a-repository-from-github-to-github-desktop)
+
+   If you already use Git, you can clone from a terminal instead.
 
    ```sh
    git clone https://github.com/cdcustombuilds-maker/speed-holes.git "Speed Holes"
    ```
 
-3. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. On the **Add-Ins**
-   tab, click **+** and select the cloned **Speed Holes** folder containing
-   `Speed Holes.manifest`. [Autodesk's add-in guide](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-MANAGE-SCRIPTS-ADD-INS.htm)
+3. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Click
+   **+ > Script or add-in from device** and select the cloned **Speed Holes**
+   folder containing `Speed Holes.manifest`. [Autodesk's add-in guide](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/WritingDebugging_UM.htm)
 4. Select **Speed Holes** and click **Run**. Enable **Run on Startup** if you want it
    to load whenever Fusion opens. The **Speed Holes** button appears in the Design
    workspace's Add-Ins panel.
@@ -26,7 +31,10 @@ select the cloned folder on the **Add-Ins** tab.
 
 ## Get updates
 
-Quit Fusion, open a terminal **inside the cloned Speed Holes folder**, and run
+Quit Fusion. In **GitHub Desktop**, select **speed-holes**, click **Fetch origin**,
+then click **Pull origin** if updates are available.
+
+If you use the terminal, open it inside the cloned **Speed Holes** folder and run
 
 ```sh
 git pull --ff-only
